@@ -1,4 +1,4 @@
-use super::AnyError;
+use crate::AnyError;
 use crate::config::WorkerConfig;
 use async_nats::Client;
 use serde_json::json;

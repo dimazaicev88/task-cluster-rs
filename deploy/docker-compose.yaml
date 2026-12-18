@@ -1,0 +1,88 @@
+name: task-platform
+
+services:
+  nats:
+    image: nats:2.11-alpine
+    command: ["-js", "-m", "8222"]
+    ports:
+      - "4222:4222"
+      - "8222:8222"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8222/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: task
+      POSTGRES_PASSWORD: task
+      POSTGRES_DB: task_platform
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U task -d task_platform"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  provision:
+    build:
+      context: ..
+      dockerfile: deploy/rust.Dockerfile
+      args:
+        PACKAGE: server
+    command: ["provision"]
+    environment:
+      NATS_URL: nats://nats:4222
+      NATS_REPLICAS: "1"
+      LOG_FORMAT: json
+    depends_on:
+      nats:
+        condition: service_healthy
+    restart: "no"
+
+  server:
+    build:
+      context: ..
+      dockerfile: deploy/rust.Dockerfile
+      args:
+        PACKAGE: server
+    command: ["run"]
+    environment:
+      SERVER_HTTP_ADDR: 0.0.0.0:8080
+      NATS_URL: nats://nats:4222
+      DATABASE_URL: postgres://task:task@postgres:5432/task_platform
+      NATS_REPLICAS: "1"
+      LOG_FORMAT: json
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      provision:
+        condition: service_completed_successfully
+
+  rust-worker:
+    build:
+      context: ..
+      dockerfile: deploy/rust.Dockerfile
+      args:
+        PACKAGE: rust-worker
+    environment:
+      NATS_URL: nats://nats:4222
+      WORKER_ID: rust-worker-001
+      WORKER_QUEUE: default
+      WORKER_STREAM: JOBS
+      WORKER_CONSUMER: WORKERS_DEFAULT
+      WORKER_CONCURRENCY: "4"
+      LOG_FORMAT: json
+    depends_on:
+      provision:
+        condition: service_completed_successfully
+
+volumes:
+  postgres-data:

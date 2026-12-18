@@ -18,22 +18,26 @@
 
 ## Этап 1. Каркас
 
-- [ ] Преобразовать репозиторий в Cargo workspace: `crates/server`, `crates/worker-sdk`
-- [ ] Инициализировать Go workspace: `go.work`, `go/worker-sdk/go.mod`
-- [ ] Создать структуру каталогов из раздела 4 plan.md: `contracts/`, `migrations/`, `deploy/`, `tests/`, `examples/`
-- [ ] Docker Compose (`deploy/docker-compose.yaml`): NATS, PostgreSQL, server, example workers
-- [ ] Конфигурация сервера и воркера с валидацией при старте (раздел 14 plan.md)
-- [ ] Structured logging: `tracing`, JSON-формат, поля из раздела 15 plan.md, без чувствительных payload
-- [ ] Настроить форматирование и линтеры: `rustfmt`, `clippy`, `go vet`, `gofmt`
+- [x] Преобразовать репозиторий в Cargo workspace: `crates/server`, `crates/worker-sdk` (+ `examples/rust-worker` третьим членом workspace)
+- [x] Инициализировать Go workspace: `go.work`, `go/worker-sdk/go.mod`
+- [x] Создать структуру каталогов из раздела 4 plan.md: `contracts/`, `migrations/`, `deploy/`, `tests/`, `examples/`
+- [x] Docker Compose (`deploy/docker-compose.yaml`): NATS, PostgreSQL, server, example workers. Написан, но не запускался: на машине нет docker. Сервис `go-worker` добавляется в Этапе 6
+- [x] Конфигурация сервера и воркера с валидацией при старте (раздел 14 plan.md)
+- [x] Structured logging: `tracing`, JSON-формат, поля из раздела 15 plan.md, без чувствительных payload
+- [x] Настроить форматирование и линтеры: `rustfmt` (`rustfmt.toml`), `clippy`, `go vet`, `gofmt`
 
 Проверка:
 
 ```bash
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-go test ./...
+go test ./go/worker-sdk/...   # или `go test ./...` из каталога go/worker-sdk
+go vet ./go/worker-sdk/...
+gofmt -l go/
 ```
+
+Примечание: `go test ./...` из корня репозитория не работает — корневой каталог не входит в Go-модули (`go.work`), префикс паттерна должен начинаться с каталога модуля.
 
 ## Этап 2. Контракты
 

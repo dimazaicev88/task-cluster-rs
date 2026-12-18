@@ -1,4 +1,4 @@
-use super::AnyError;
+use crate::AnyError;
 use async_nats::jetstream::{AckKind, message::Message as JsMessage};
 use serde::Deserialize;
 use std::time::Duration;
@@ -31,7 +31,7 @@ pub async fn process_message(message: JsMessage, ack_wait: Duration) -> Result<(
     let task: Task = match serde_json::from_slice(&message.payload) {
         Ok(task) => task,
         Err(error) => {
-            eprintln!("invalid task: {error}");
+            tracing::error!(error = %error, "invalid task");
 
             // Перед production-версией здесь стоит сохранить сообщение в DLQ.
             message.ack_with(AckKind::Term).await?;
@@ -62,7 +62,7 @@ pub async fn process_message(message: JsMessage, ack_wait: Duration) -> Result<(
             message.ack().await?;
         }
         Err(error) => {
-            eprintln!("task {} failed: {error}", task.id);
+            tracing::error!(task_id = %task.id, error = %error, "task failed");
 
             // Временная ошибка: повтор через 5 секунд.
             // Для постоянных ошибок нужен отдельный путь: DLQ + Term.

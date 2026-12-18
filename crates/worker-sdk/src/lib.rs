@@ -1,7 +1,7 @@
+pub mod config;
 pub mod executor;
 pub mod heartbeat;
 
-use crate::config::WorkerConfig;
 use async_nats::jetstream::{
     self,
     consumer::{AckPolicy, PullConsumer, pull},
@@ -10,12 +10,29 @@ use futures_util::StreamExt;
 use std::error::Error;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
+use tracing_subscriber::EnvFilter;
+
+pub use config::WorkerConfig;
 
 pub type AnyError = Box<dyn Error + Send + Sync>;
 
 const MAX_DELIVER: i64 = 5;
 
-/// Pull-цикл воркера. Задел будущего `crates/worker-sdk` (roadmap, Этап 5).
+/// Инициализирует структурированное логирование (plan.md, раздел 15).
+pub fn init_tracing(log_format: &str) {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+
+    if log_format == "json" {
+        tracing_subscriber::fmt()
+            .json()
+            .with_env_filter(filter)
+            .init();
+    } else {
+        tracing_subscriber::fmt().with_env_filter(filter).init();
+    }
+}
+
+/// Pull-цикл воркера.
 pub async fn run(config: WorkerConfig) -> Result<(), AnyError> {
     config.validate().map_err(AnyError::from)?;
 
@@ -75,7 +92,7 @@ pub async fn run(config: WorkerConfig) -> Result<(), AnyError> {
             let _permit = permit;
 
             if let Err(error) = executor::process_message(message, ack_wait).await {
-                eprintln!("task processing error: {error}");
+                tracing::error!(error = %error, "task processing error");
             }
         });
     }

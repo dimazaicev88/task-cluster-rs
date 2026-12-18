@@ -20,28 +20,6 @@ impl FromStr for EnvDuration {
     }
 }
 
-/// Конфигурация сервера (plan.md, раздел 14).
-#[derive(Envconfig, Debug, Clone)]
-pub struct ServerConfig {
-    #[envconfig(from = "SERVER_HTTP_ADDR", default = "0.0.0.0:8080")]
-    pub http_addr: String,
-
-    #[envconfig(from = "NATS_URL", default = "nats://127.0.0.1:4222")]
-    pub nats_url: String,
-
-    #[envconfig(from = "DATABASE_URL")]
-    pub database_url: String,
-
-    #[envconfig(from = "NATS_REPLICAS", default = "1")]
-    pub nats_replicas: usize,
-
-    #[envconfig(from = "SHUTDOWN_TIMEOUT", default = "30s")]
-    pub shutdown_timeout: EnvDuration,
-
-    #[envconfig(from = "LOG_FORMAT", default = "json")]
-    pub log_format: String,
-}
-
 /// Конфигурация воркера (plan.md, раздел 14).
 #[derive(Envconfig, Debug, Clone)]
 pub struct WorkerConfig {
@@ -77,6 +55,17 @@ pub struct WorkerConfig {
 }
 
 impl WorkerConfig {
+    /// Загружает конфигурацию из переменных окружения (и `.env`, если есть).
+    pub fn load() -> Result<Self, String> {
+        load_dotenv();
+        let mut config = Self::init_from_env().map_err(|e| e.to_string())?;
+        if config.worker_id.trim().is_empty() {
+            config.worker_id = default_worker_id();
+        }
+        config.validate()?;
+        Ok(config)
+    }
+
     /// Валидация при старте (plan.md, раздел 14).
     pub fn validate(&self) -> Result<(), String> {
         if self.worker_id.trim().is_empty() {
@@ -111,22 +100,75 @@ fn load_dotenv() {
     }
 }
 
-pub fn load_server_config() -> Result<ServerConfig, String> {
-    load_dotenv();
-    ServerConfig::init_from_env().map_err(|e| e.to_string())
-}
-
-pub fn load_worker_config() -> Result<WorkerConfig, String> {
-    load_dotenv();
-    let mut config = WorkerConfig::init_from_env().map_err(|e| e.to_string())?;
-    if config.worker_id.trim().is_empty() {
-        config.worker_id = default_worker_id();
-    }
-    config.validate()?;
-    Ok(config)
-}
-
 fn default_worker_id() -> String {
     let hostname = env::var("HOSTNAME").unwrap_or_else(|_| "worker".into());
     format!("{hostname}-{}", std::process::id())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid_config() -> WorkerConfig {
+        WorkerConfig {
+            nats_url: "nats://127.0.0.1:4222".into(),
+            worker_id: "worker-1".into(),
+            queue: "default".into(),
+            stream: "JOBS".into(),
+            consumer: "WORKERS_DEFAULT".into(),
+            concurrency: 1,
+            ack_wait: EnvDuration(Duration::from_secs(60)),
+            heartbeat_interval: EnvDuration(Duration::from_secs(5)),
+            shutdown_timeout: EnvDuration(Duration::from_secs(30)),
+            log_format: "json".into(),
+        }
+    }
+
+    #[test]
+    fn parses_duration_with_and_without_suffix() {
+        assert_eq!(
+            "60s".parse::<EnvDuration>().unwrap().0,
+            Duration::from_secs(60)
+        );
+        assert_eq!(
+            "45".parse::<EnvDuration>().unwrap().0,
+            Duration::from_secs(45)
+        );
+        assert!("abc".parse::<EnvDuration>().is_err());
+    }
+
+    #[test]
+    fn validates_queue_token() {
+        assert!(is_valid_queue_token("default"));
+        assert!(is_valid_queue_token("high-priority_1"));
+        assert!(!is_valid_queue_token("has.dot"));
+        assert!(!is_valid_queue_token("has space"));
+        assert!(!is_valid_queue_token(""));
+    }
+
+    #[test]
+    fn accepts_valid_config() {
+        assert!(valid_config().validate().is_ok());
+    }
+
+    #[test]
+    fn rejects_empty_worker_id() {
+        let mut config = valid_config();
+        config.worker_id = " ".into();
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn rejects_zero_concurrency() {
+        let mut config = valid_config();
+        config.concurrency = 0;
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_queue() {
+        let mut config = valid_config();
+        config.queue = "two.tokens".into();
+        assert!(config.validate().is_err());
+    }
 }

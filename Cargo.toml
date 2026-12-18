@@ -1,9 +1,12 @@
-[package]
-name = "task-runner-rs"
-version = "0.1.0"
-edition = "2024"
+[workspace]
+resolver = "3"
+members = [
+    "crates/server",
+    "crates/worker-sdk",
+    "examples/rust-worker",
+]
 
-[dependencies]
+[workspace.dependencies]
 async-nats = { version = "0.53.0", features = ["jetstream"] }
 envconfig = "0.11.1"
 envro = "0.13.0"
@@ -12,4 +15,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 time = { version = "0.3", features = ["formatting"] }
 tokio = { version = "1.54.2", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
 uuid = { version = "1", features = ["v7"] }
+worker-sdk = { path = "crates/worker-sdk" }
