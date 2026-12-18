@@ -48,6 +48,7 @@ gofmt -l go/
 - [ ] Go-структуры протокола
 - [ ] Cross-language golden tests: Rust↔Go сериализация, общие golden JSON files
 - [ ] Тест совместимости: неизвестные необязательные поля не ломают старые версии
+- [ ] Контракт обновления воркеров: `worker-update-v1.schema.json` (`version`, `artifact_url`, `sha256`, фильтры `queue`/`language`), поле `version` в схеме heartbeat, endpoint'ы обновления в OpenAPI
 
 Проверка: контрактные тесты из раздела 16 plan.md зелёные.
 
@@ -75,6 +76,9 @@ gofmt -l go/
 - [ ] Машина состояний задачи: терминальные статусы не перезаписываются запоздалыми событиями
 - [ ] Heartbeat Monitor: подписка `workers.heartbeat.*` (без queue group), in-memory карта воркеров, историю в PostgreSQL не сохранять
 - [ ] Метрики из раздела 15 plan.md
+- [ ] `POST /v1/workers/update`: обновление всех воркеров на указанную версию (опциональные фильтры `queue`, `language`); публикация команды broadcast в `workers.update` через Core NATS (best-effort, как отмена, не сохраняется в JetStream), `202`
+- [ ] `POST /v1/workers/{worker_id}/update`: обновление одного воркера на указанную версию; публикация в `workers.update.<worker_id>`, `404` для неизвестного воркера, `202`
+- [ ] Учёт `version` из heartbeat в карте воркеров: `GET /v1/workers` показывает текущую версию каждого воркера и прогресс rollout (сколько воркеров уже на целевой версии)
 
 Проверка: интеграционные тесты 1–6, 17, 18 из раздела 16 plan.md.
 
@@ -92,6 +96,8 @@ gofmt -l go/
 - [ ] Heartbeat: сразу при старте, далее каждые 5 секунд с jitter
 - [ ] Публикация событий в `tasks.events.<task_id>` с `Nats-Msg-Id: <event_id>`
 - [ ] Graceful shutdown по `SIGTERM`/`SIGINT` (раздел 13 plan.md)
+- [ ] Поле `version` в heartbeat (версия бинарника из сборки или `WORKER_VERSION`)
+- [ ] Подписка на `workers.update` и `workers.update.<worker_id>`: приём команды обновления, проверка фильтров queue/language, пропуск, если версия уже целевая, graceful shutdown под обновление (замена бинарника — Этап 8)
 - [ ] Пример `examples/rust-worker`
 
 Проверка: интеграционные тесты 3, 10, 11, 12, 14, 16 из раздела 16 plan.md.
@@ -105,6 +111,7 @@ gofmt -l go/
 - [ ] Поведение `Ack`/`Nak`/`Term`/`Progress` полностью идентично Rust SDK
 - [ ] Heartbeat и `Progress`, не зависящие от блокирующего обработчика
 - [ ] Graceful shutdown через `context.Context` и `os.Signal`
+- [ ] Паритет с Rust SDK по обновлениям: поле `version` в heartbeat, приём команд `workers.update` / `workers.update.<worker_id>`
 - [ ] Пример `examples/go-worker`
 
 Проверка: interoperability-тесты, интеграционные тесты 4, 13, 15 из раздела 16 plan.md.
@@ -116,6 +123,7 @@ gofmt -l go/
 - [ ] Идемпотентность API и Event Projector
 - [ ] Reconnect и backoff для NATS-клиентов
 - [ ] Reliability-тесты (раздел 16 plan.md): убийство воркера до `Ack` / после side effect / после публикации результата, перезапуск сервера с непустым outbox, перезапуск NATS-ноды, разрыв соединения воркера, завершение 10% воркеров, гонка отмены с успешным завершением
+- [ ] Тесты обновления воркеров: обновление одного воркера, массовое обновление с фильтром queue/language, offline-воркер пропускает команду (best-effort), повторная команда с той же версией не вызывает лишний перезапуск
 
 Проверка: все reliability-тесты зелёные; критерий — отсутствие потерянных принятых задач (повторная доставка допускается).
 
@@ -124,7 +132,8 @@ gofmt -l go/
 - [ ] Systemd unit для LXC (`deploy/systemd/`)
 - [ ] Примеры переменных окружения
 - [ ] NATS TLS и permissions (раздел 15 plan.md): роли сервера, воркера, provision с отдельными учётными данными
-- [ ] Runbook: добавление очереди, воркера, нового `kind`
+- [ ] Механизм самообновления воркера в LXC: скачивание артефакта по `artifact_url`, проверка `sha256`, замена бинарника, перезапуск через systemd
+- [ ] Runbook: добавление очереди, воркера, нового `kind`; rolling update флота через API обновления
 - [ ] Нагрузочные тесты на staging: 2000 LXC-воркеров, 2000 NATS-подключений, ~400 heartbeat/с, массовый reconnect с jitter, большой backlog, контроль `max_ack_pending`/`max_waiting`, heartbeat при занятых blocking-пулах
 - [ ] Dashboard по метрикам
 - [ ] Документация: пример создания нового воркера на Rust и на Go
@@ -142,5 +151,6 @@ gofmt -l go/
 - [ ] Результат доступен через HTTP API; постоянно невыполняемые задачи попадают в DLQ
 - [ ] Повторные события не портят состояние PostgreSQL
 - [ ] Все integration, interoperability и reliability-тесты проходят
+- [ ] API обновляет всех воркеров и одного воркера на указанную версию; прогресс rollout виден через `GET /v1/workers`
 - [ ] Staging-тест подтверждает работу с 2000 LXC-воркерами
 - [ ] Документация содержит пример создания нового воркера на Rust и Go
