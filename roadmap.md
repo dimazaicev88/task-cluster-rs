@@ -1,0 +1,142 @@
+# Roadmap: распределённый сервер задач
+
+Источник требований: [plan.md](plan.md). Нумерация этапов совпадает с разделом 17 plan.md, добавлен подготовительный Этап 0 для приведения текущего репозитория в рабочее состояние.
+
+Статусы: `[ ]` — не выполнен, `[x]` — выполнен.
+
+## Этап 0. Подготовка репозитория
+
+Текущее состояние: код не компилируется, структура не соответствует monorepo из раздела 4 plan.md, часть зависимостей лишняя.
+
+- [ ] Починить сборку `src/main.rs`: определить недостающие `stream`, `execute`, `hostname`, `worker_heartbeat` либо удалить недописанный код (`cargo check` сейчас даёт 4 ошибки E0425)
+- [ ] Удалить неиспользуемую зависимость `nats = "0.26.0"` из `Cargo.toml` (cargo помечает её как unused, используется только `async-nats`)
+- [ ] Разнести существующий код по будущим модулям: `src/main.rs` (pull-воркер) → задел `crates/worker-sdk`, `src/server/nats.rs` (создание stream) → задел `crates/server/src/nats/provision.rs`
+- [ ] Привести переменные конфигурации `src/config/mod.rs` к разделу 14 plan.md (`SERVER_HTTP_ADDR`, `NATS_URL`, `DATABASE_URL`, `NATS_REPLICAS`, `SHUTDOWN_TIMEOUT`, `LOG_FORMAT`)
+- [ ] Дописать в plan.md пробелы, выявленные при анализе: механизм детекта исчерпания `max_deliver` (JetStream advisories `$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES`), параметры consumer'а `SERVER_EVENT_PROJECTOR`, машина состояний задачи (терминальный статус не перезаписывается запоздалыми событиями), аутентификация HTTP API
+
+Проверка: `cargo check --all-targets` проходит без ошибок и предупреждений.
+
+## Этап 1. Каркас
+
+- [ ] Преобразовать репозиторий в Cargo workspace: `crates/server`, `crates/worker-sdk`
+- [ ] Инициализировать Go workspace: `go.work`, `go/worker-sdk/go.mod`
+- [ ] Создать структуру каталогов из раздела 4 plan.md: `contracts/`, `migrations/`, `deploy/`, `tests/`, `examples/`
+- [ ] Docker Compose (`deploy/docker-compose.yaml`): NATS, PostgreSQL, server, example workers
+- [ ] Конфигурация сервера и воркера с валидацией при старте (раздел 14 plan.md)
+- [ ] Structured logging: `tracing`, JSON-формат, поля из раздела 15 plan.md, без чувствительных payload
+- [ ] Настроить форматирование и линтеры: `rustfmt`, `clippy`, `go vet`, `gofmt`
+
+Проверка:
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test --workspace
+go test ./...
+```
+
+## Этап 2. Контракты
+
+- [ ] JSON Schema: `task-envelope-v1`, `task-event-v1`, `task-result-v1`, `cancel-request-v1`, `worker-heartbeat-v1`
+- [ ] Примеры `contracts/examples/` (task, event, heartbeat) и схемы payload `contracts/tasks/` (example-echo, example-blocking)
+- [ ] OpenAPI `contracts/openapi.yaml` для всех endpoint'ов раздела 8 plan.md
+- [ ] Rust-структуры протокола (serde, неизвестные поля игнорируются)
+- [ ] Go-структуры протокола
+- [ ] Cross-language golden tests: Rust↔Go сериализация, общие golden JSON files
+- [ ] Тест совместимости: неизвестные необязательные поля не ломают старые версии
+
+Проверка: контрактные тесты из раздела 16 plan.md зелёные.
+
+## Этап 3. Provision и PostgreSQL
+
+- [ ] Миграции: `0001_create_tasks.sql`, `0002_create_outbox.sql`, `0003_create_task_events.sql` (схемы из раздела 7 plan.md)
+- [ ] Команды сервера: `server provision` и `server run`
+- [ ] `server provision`: stream `JOBS` (`jobs.submit.>`, WorkQueue, File, DiscardNew), `TASK_EVENTS`, `JOBS_DLQ` с параметрами из раздела 6 plan.md
+- [ ] Pull consumer для каждой очереди (`WORKERS_<QUEUE>`): Explicit Ack, `ack_wait` 60s, `max_deliver` 5, расчёт `max_ack_pending`/`max_waiting` от суммарной конкурентности
+- [ ] Consumer `SERVER_EVENT_PROJECTOR` для `TASK_EVENTS`
+- [ ] Параметр `NATS_REPLICAS`: 1 локально, 3 в production
+- [ ] Подписка на advisory `max_deliver` как источник событий для DLQ Manager
+
+Проверка: provision на локальном Docker Compose; `nats stream ls` / `nats consumer info` показывают корректные ресурсы.
+
+## Этап 4. Сервер
+
+- [ ] Axum HTTP API: `POST /v1/tasks` (валидация, UUIDv7, транзакция `tasks` + `outbox`, `202`, идемпотентность по `Idempotency-Key`)
+- [ ] `GET /v1/tasks/{task_id}`: статус, попытки, результат, последняя ошибка
+- [ ] `POST /v1/tasks/{task_id}/cancel`: `409` для терминальных задач, публикация в `tasks.cancel`, `202`
+- [ ] `GET /v1/workers`, `GET /v1/workers/{worker_id}`: `online`/`offline` по heartbeat (15s)
+- [ ] `GET /health/live`, `GET /health/ready` (PostgreSQL + NATS), `GET /metrics`
+- [ ] Outbox Publisher: `FOR UPDATE SKIP LOCKED`, ожидание JetStream `PubAck`, retry с экспоненциальной задержкой и jitter, повторная публикация с тем же `Nats-Msg-Id`
+- [ ] Event Projector: идемпотентность по `event_id`, транзакционное обновление `tasks` + запись события, `Ack` после commit, `Nak` при временной ошибке, `Term` при невалидном событии
+- [ ] Машина состояний задачи: терминальные статусы не перезаписываются запоздалыми событиями
+- [ ] Heartbeat Monitor: подписка `workers.heartbeat.*` (без queue group), in-memory карта воркеров, историю в PostgreSQL не сохранять
+- [ ] Метрики из раздела 15 plan.md
+
+Проверка: интеграционные тесты 1–6, 17, 18 из раздела 16 plan.md.
+
+## Этап 5. Rust Worker SDK
+
+- [ ] Публичный API `Worker::new(WorkerConfig { ... }).handler(...).run()` (раздел 10 plan.md), валидация конфигурации
+- [ ] Pull-цикл: захват `Semaphore` до получения задачи, batch 1 для долгих blocking-задач
+- [ ] Runtime: 1–2 async thread, `max_blocking_threads = concurrency`, обработчики только через `spawn_blocking`
+- [ ] Трейт `TaskHandler`, `TaskContext` (`CancellationToken`, `task_id`, `attempt`, `trace_id`, `is_cancelled()`)
+- [ ] `TaskError`: `Cancelled` / `Temporary` / `Permanent`, перехват panic через `JoinError` → `Temporary`
+- [ ] Маппинг результатов: `Ok` → `task.succeeded` + `Ack`; `Temporary`/`Cancelled`/panic → `task.retrying` + `Nak(delay)`; `Permanent` → `task.failed` + DLQ + `Term`
+- [ ] `Progress` каждые 20 секунд, независимо от блокирующего обработчика
+- [ ] Cancellation registry с `execution_id`, подписка на `tasks.cancel`, событие `task.cancel_signal_received`
+- [ ] При отмене не делать немедленный `Nak`: дождаться выхода обработчика, продолжая `Progress`
+- [ ] Heartbeat: сразу при старте, далее каждые 5 секунд с jitter
+- [ ] Публикация событий в `tasks.events.<task_id>` с `Nats-Msg-Id: <event_id>`
+- [ ] Graceful shutdown по `SIGTERM`/`SIGINT` (раздел 13 plan.md)
+- [ ] Пример `examples/rust-worker`
+
+Проверка: интеграционные тесты 3, 10, 11, 12, 14, 16 из раздела 16 plan.md.
+
+## Этап 6. Go Worker SDK
+
+- [ ] Публичный API с паритетом Rust SDK: `taskworker.New(Config{...})`, `worker.Handle(...)`
+- [ ] Ошибки `Temporary` / `Permanent` / `Cancelled`
+- [ ] Семафор на buffered channel, захват до получения задачи
+- [ ] `context.WithCancel` на каждую задачу, перехват panic через `recover`
+- [ ] Поведение `Ack`/`Nak`/`Term`/`Progress` полностью идентично Rust SDK
+- [ ] Heartbeat и `Progress`, не зависящие от блокирующего обработчика
+- [ ] Graceful shutdown через `context.Context` и `os.Signal`
+- [ ] Пример `examples/go-worker`
+
+Проверка: interoperability-тесты, интеграционные тесты 4, 13, 15 из раздела 16 plan.md.
+
+## Этап 7. Надёжность
+
+- [ ] Retry с задержкой и backoff
+- [ ] DLQ Manager: постоянные ошибки, исчерпание `max_deliver`, невалидные задачи, задачи без обработчика; сохранение в `JOBS_DLQ` до `Term`
+- [ ] Идемпотентность API и Event Projector
+- [ ] Reconnect и backoff для NATS-клиентов
+- [ ] Reliability-тесты (раздел 16 plan.md): убийство воркера до `Ack` / после side effect / после публикации результата, перезапуск сервера с непустым outbox, перезапуск NATS-ноды, разрыв соединения воркера, завершение 10% воркеров, гонка отмены с успешным завершением
+
+Проверка: все reliability-тесты зелёные; критерий — отсутствие потерянных принятых задач (повторная доставка допускается).
+
+## Этап 8. Эксплуатация
+
+- [ ] Systemd unit для LXC (`deploy/systemd/`)
+- [ ] Примеры переменных окружения
+- [ ] NATS TLS и permissions (раздел 15 plan.md): роли сервера, воркера, provision с отдельными учётными данными
+- [ ] Runbook: добавление очереди, воркера, нового `kind`
+- [ ] Нагрузочные тесты на staging: 2000 LXC-воркеров, 2000 NATS-подключений, ~400 heartbeat/с, массовый reconnect с jitter, большой backlog, контроль `max_ack_pending`/`max_waiting`, heartbeat при занятых blocking-пулах
+- [ ] Dashboard по метрикам
+- [ ] Документация: пример создания нового воркера на Rust и на Go
+
+## Definition of Done
+
+Соответствие разделу 18 plan.md:
+
+- [ ] Сервер принимает задачу и возвращает `202`; принятая задача не теряется при перезапуске сервера
+- [ ] Rust- и Go-воркеры обрабатывают одну очередь; новый воркер-проект не требует изменений сервера
+- [ ] Конкурентность настраивается отдельно для каждого LXC
+- [ ] Блокирующая задача не мешает NATS, heartbeat и отмене; долгая задача не перераспределяется, пока идёт `Progress`
+- [ ] Падение воркера приводит к повторной доставке
+- [ ] Отмена соответствует best-effort модели Asynq
+- [ ] Результат доступен через HTTP API; постоянно невыполняемые задачи попадают в DLQ
+- [ ] Повторные события не портят состояние PostgreSQL
+- [ ] Все integration, interoperability и reliability-тесты проходят
+- [ ] Staging-тест подтверждает работу с 2000 LXC-воркерами
+- [ ] Документация содержит пример создания нового воркера на Rust и Go
