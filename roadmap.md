@@ -6,15 +6,15 @@
 
 ## Этап 0. Подготовка репозитория
 
-Текущее состояние: код не компилируется, структура не соответствует monorepo из раздела 4 plan.md, часть зависимостей лишняя.
+Исходное состояние: код не компилировался (4 ошибки E0425), структура не соответствовала monorepo из раздела 4 plan.md, часть зависимостей была лишней.
 
-- [ ] Починить сборку `src/main.rs`: определить недостающие `stream`, `execute`, `hostname`, `worker_heartbeat` либо удалить недописанный код (`cargo check` сейчас даёт 4 ошибки E0425)
-- [ ] Удалить неиспользуемую зависимость `nats = "0.26.0"` из `Cargo.toml` (cargo помечает её как unused, используется только `async-nats`)
-- [ ] Разнести существующий код по будущим модулям: `src/main.rs` (pull-воркер) → задел `crates/worker-sdk`, `src/server/nats.rs` (создание stream) → задел `crates/server/src/nats/provision.rs`
-- [ ] Привести переменные конфигурации `src/config/mod.rs` к разделу 14 plan.md (`SERVER_HTTP_ADDR`, `NATS_URL`, `DATABASE_URL`, `NATS_REPLICAS`, `SHUTDOWN_TIMEOUT`, `LOG_FORMAT`)
-- [ ] Дописать в plan.md пробелы, выявленные при анализе: механизм детекта исчерпания `max_deliver` (JetStream advisories `$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES`), параметры consumer'а `SERVER_EVENT_PROJECTOR`, машина состояний задачи (терминальный статус не перезаписывается запоздалыми событиями), аутентификация HTTP API
+- [x] Починить сборку `src/main.rs`: определить недостающие `stream`, `execute`, `hostname`, `worker_heartbeat` либо удалить недописанный код (`cargo check` давал 4 ошибки E0425)
+- [x] Удалить неиспользуемую зависимость `nats = "0.26.0"` из `Cargo.toml` (cargo помечал её как unused, используется только `async-nats`)
+- [x] Разнести существующий код по будущим модулям: pull-воркер → `src/worker/` (задел `crates/worker-sdk`), создание stream → `src/server/nats/provision.rs` (задел `crates/server/src/nats/provision.rs`); выделение самих crates — Этап 1
+- [x] Привести переменные конфигурации `src/config/mod.rs` к разделу 14 plan.md (`SERVER_HTTP_ADDR`, `NATS_URL`, `DATABASE_URL`, `NATS_REPLICAS`, `SHUTDOWN_TIMEOUT`, `LOG_FORMAT`)
+- [x] Дописать в plan.md пробелы, выявленные при анализе: механизм детекта исчерпания `max_deliver` (JetStream advisories `$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES`), параметры consumer'а `SERVER_EVENT_PROJECTOR`, машина состояний задачи (терминальный статус не перезаписывается запоздалыми событиями), аутентификация HTTP API
 
-Проверка: `cargo check --all-targets` проходит без ошибок и предупреждений.
+Проверка: `cargo check --all-targets` проходит без ошибок и предупреждений; дополнительно чистые `cargo clippy --all-targets -- -D warnings` и `cargo fmt --check`.
 
 ## Этап 1. Каркас
 

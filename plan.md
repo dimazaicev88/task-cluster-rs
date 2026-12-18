@@ -476,6 +476,18 @@ archived
 
 Для Asynq-совместимой отмены терминальный статус `cancelled` не требуется: отмена рассматривается как failed attempt и может привести к retry.
 
+Допустимые переходы статусов:
+
+```text
+pending   → running
+running   → succeeded | retry | failed
+retry     → running
+succeeded → archived
+failed    → archived
+```
+
+Терминальные статусы `succeeded`, `failed`, `archived` не перезаписываются запоздалыми событиями предыдущих попыток. Event Projector применяет событие только при допустимом переходе; иначе событие сохраняется в `task_events`, но статус задачи не меняется.
+
 ### Таблица `outbox`
 
 ```sql
@@ -514,6 +526,8 @@ CREATE TABLE task_events (
 ## 8. HTTP API
 
 Реализовать и описать в OpenAPI.
+
+Аутентификация: опциональный статический bearer-токен `SERVER_API_TOKEN`. Если переменная не задана, API работает без аутентификации — это допустимо только для локальной разработки.
 
 ### Создание задачи
 
@@ -618,6 +632,7 @@ Readiness должна проверять доступность PostgreSQL и N
 4. После commit отправлять `Ack`.
 5. При временной ошибке БД — `Nak`.
 6. При невалидном событии — сохранить ошибку и `Term`.
+7. Параметры Consumer `SERVER_EVENT_PROJECTOR`: `ack_wait` 30 секунд, `max_deliver` не ограничен; при повторных сбоях PostgreSQL применять backoff на стороне projector, чтобы `Nak` не блокировал обработку надолго.
 
 ### 9.3. Heartbeat Monitor
 
@@ -632,6 +647,12 @@ workers.heartbeat.*
 Историю heartbeat не сохранять в PostgreSQL.
 
 ### 9.4. DLQ Manager
+
+Исчерпание `max_deliver` отслеживать через JetStream advisory:
+
+```text
+$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.JOBS.<consumer>
+```
 
 Обрабатывать:
 
@@ -855,6 +876,7 @@ taskworker.Cancelled()
 
 ```text
 SERVER_HTTP_ADDR=0.0.0.0:8080
+SERVER_API_TOKEN=change-me
 NATS_URL=nats://nats-1:4222,nats://nats-2:4222,nats://nats-3:4222
 DATABASE_URL=postgres://...
 NATS_REPLICAS=3
