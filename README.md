@@ -35,6 +35,11 @@ gofmt -l go/
 docker compose -f deploy/docker-compose.yaml up --build
 ```
 
+`PROVISION_QUEUES` задаёт очереди и суммарную concurrency их воркеров через запятую,
+например `default:2000,critical:500`. Размер `JOBS` ограничивается через
+`NATS_JOBS_MAX_BYTES` (`-1` — без ограничения). Миграции из `migrations/` применяются
+при первом запуске PostgreSQL.
+
 Поднимаются NATS (с JetStream), PostgreSQL, одноразовый `provision`,
 `server` и один экземпляр `rust-worker`. Масштабирование воркеров:
 

@@ -1335,6 +1335,7 @@ dependencies = [
  "common",
  "envconfig",
  "envro",
+ "futures-util",
  "tokio",
  "tracing",
 ]

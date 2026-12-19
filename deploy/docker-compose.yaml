@@ -5,8 +5,8 @@ services:
     image: nats:2.15.4-alpine
     command: ["-js", "-m", "8222"]
     ports:
-      - "4222:4222"
-      - "8222:8222"
+      - "${NATS_PORT:-4222}:4222"
+      - "${NATS_MONITORING_PORT:-8222}:8222"
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8222/healthz"]
       interval: 5s
@@ -20,9 +20,10 @@ services:
       POSTGRES_PASSWORD: task
       POSTGRES_DB: task_platform
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql
+      - ../migrations:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U task -d task_platform"]
       interval: 5s
@@ -39,6 +40,8 @@ services:
     environment:
       NATS_URL: nats://nats:4222
       NATS_REPLICAS: "1"
+      NATS_JOBS_MAX_BYTES: "1073741824"
+      PROVISION_QUEUES: "default:2000"
       LOG_FORMAT: json
     depends_on:
       nats:

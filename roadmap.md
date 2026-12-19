@@ -54,13 +54,13 @@ gofmt -l go/
 
 ## Этап 3. Provision и PostgreSQL
 
-- [ ] Миграции: `0001_create_tasks.sql`, `0002_create_outbox.sql`, `0003_create_task_events.sql` (схемы из раздела 7 plan.md)
-- [ ] Команды сервера: `server provision` и `server run`
-- [ ] `server provision`: stream `JOBS` (`jobs.submit.>`, WorkQueue, File, DiscardNew), `TASK_EVENTS`, `JOBS_DLQ` с параметрами из раздела 6 plan.md
-- [ ] Pull consumer для каждой очереди (`WORKERS_<QUEUE>`): Explicit Ack, `ack_wait` 60s, `max_deliver` 5, расчёт `max_ack_pending`/`max_waiting` от суммарной конкурентности
-- [ ] Consumer `SERVER_EVENT_PROJECTOR` для `TASK_EVENTS`
-- [ ] Параметр `NATS_REPLICAS`: 1 локально, 3 в production
-- [ ] Подписка на advisory `max_deliver` как источник событий для DLQ Manager
+- [x] Миграции: `0001_create_tasks.sql`, `0002_create_outbox.sql`, `0003_create_task_events.sql` (схемы из раздела 7 plan.md)
+- [x] Команды сервера: `server provision` и `server run`
+- [x] `server provision`: stream `JOBS` (`jobs.submit.>`, WorkQueue, File, DiscardNew), `TASK_EVENTS`, `JOBS_DLQ` с параметрами из раздела 6 plan.md
+- [x] Pull consumer для каждой очереди (`WORKERS_<QUEUE>`): Explicit Ack, `ack_wait` 60s, `max_deliver` 5, расчёт `max_ack_pending`/`max_waiting` от суммарной конкурентности
+- [x] Consumer `SERVER_EVENT_PROJECTOR` для `TASK_EVENTS`
+- [x] Параметр `NATS_REPLICAS`: 1 локально, 3 в production
+- [x] Подписка на advisory `max_deliver` как источник событий для DLQ Manager
 
 Проверка: provision на локальном Docker Compose; `nats stream ls` / `nats consumer info` показывают корректные ресурсы.
 

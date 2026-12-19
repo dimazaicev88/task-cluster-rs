@@ -13,10 +13,14 @@ async fn main() -> Result<(), AnyError> {
 
     match command.as_str() {
         "provision" => {
-            nats::provision::connect_and_provision(&config.nats_url, config.nats_replicas).await?;
+            nats::provision::connect_and_provision(&config).await?;
             tracing::info!("nats resources provisioned");
         }
         "run" => {
+            config.validate_for_run()?;
+            let nats_client = async_nats::connect(&config.nats_url).await?;
+            let mut dlq_manager = tokio::spawn(server::services::dlq_manager::run(nats_client));
+
             tracing::info!(
                 http_addr = %config.http_addr,
                 auth_enabled = !config.api_token.is_empty(),
@@ -24,7 +28,15 @@ async fn main() -> Result<(), AnyError> {
             );
 
             // HTTP API и фоновые сервисы — roadmap, Этап 4.
-            shutdown::wait().await;
+            tokio::select! {
+                _ = shutdown::wait() => {
+                    dlq_manager.abort();
+                }
+                result = &mut dlq_manager => {
+                    result??;
+                    return Err("DLQ advisory subscription stopped".into());
+                }
+            }
 
             tracing::info!(
                 drain_timeout_secs = config.shutdown_timeout.0.as_secs(),
