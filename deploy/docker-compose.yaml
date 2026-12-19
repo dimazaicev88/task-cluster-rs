@@ -2,7 +2,7 @@ name: task-platform
 
 services:
   nats:
-    image: nats:2.11-alpine
+    image: nats:2.15.4-alpine
     command: ["-js", "-m", "8222"]
     ports:
       - "4222:4222"
@@ -14,7 +14,7 @@ services:
       retries: 10
 
   postgres:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     environment:
       POSTGRES_USER: task
       POSTGRES_PASSWORD: task
@@ -22,7 +22,7 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - postgres-data:/var/lib/postgresql/data
+      - postgres-data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U task -d task_platform"]
       interval: 5s
