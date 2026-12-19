@@ -1,4 +1,4 @@
-CREATE TABLE task_events (
+CREATE TABLE IF NOT EXISTS task_events (
     event_id    UUID PRIMARY KEY,
     task_id     UUID NOT NULL,
     event_type  TEXT NOT NULL,
@@ -19,4 +19,4 @@ COMMENT ON COLUMN task_events.payload IS 'Данные события в фор�
 COMMENT ON COLUMN task_events.occurred_at IS 'Время возникновения события по данным воркера.';
 COMMENT ON COLUMN task_events.created_at IS 'Время сохранения события в PostgreSQL.';
 
-CREATE INDEX task_events_task_occurred_idx ON task_events (task_id, occurred_at);
+CREATE INDEX IF NOT EXISTS task_events_task_occurred_idx ON task_events (task_id, occurred_at);

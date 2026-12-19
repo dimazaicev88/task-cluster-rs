@@ -56,7 +56,7 @@ gofmt -l go/
 
 ## Этап 3. Provision и PostgreSQL
 
-- [x] Миграции: `0001_create_tasks.sql`, `0002_create_outbox.sql`, `0003_create_task_events.sql` (схемы из раздела 7 plan.md)
+- [x] Миграции: `0001_create_tasks.sql`, `0002_create_outbox.sql`, `0003_create_task_events.sql`, `0004_add_instance_id_to_task_events.sql` (схемы из раздела 7 plan.md)
 - [x] Команды сервера: `server provision` и `server run`
 - [x] `server provision`: stream `JOBS` (`jobs.submit.>`, WorkQueue, File, DiscardNew), `TASK_EVENTS`, `JOBS_DLQ` с параметрами из раздела 6 plan.md
 - [x] Pull consumer для каждой очереди (`WORKERS_<QUEUE>`): Explicit Ack, `ack_wait` 60s, `max_deliver` 5, расчёт `max_ack_pending`/`max_waiting` от суммарной конкурентности
@@ -68,23 +68,23 @@ gofmt -l go/
 
 ## Этап 4. Сервер
 
-- [ ] Axum HTTP API: `POST /v1/tasks` (валидация, UUIDv7, транзакция `tasks` + `outbox`, `202`, идемпотентность по `Idempotency-Key`)
-- [ ] `GET /v1/tasks/{task_id}`: статус, попытки, результат, последняя ошибка
-- [ ] `GET /v1/tasks`: фильтры queue/status/kind и cursor pagination для внешних клиентов
-- [ ] gRPC `TaskService` и `WorkerService` на общих application services: enqueue/get/list/cancel, `Watch` с resume по `event_id`, worker management, `SERVER_GRPC_ADDR`
-- [ ] gRPC auth metadata, TLS, typed status codes, deadlines, keepalive, connection reuse, bounded streams и flow control
-- [ ] `POST /v1/tasks/{task_id}/cancel`: `409` для терминальных задач, публикация в `tasks.cancel`, `202`
-- [ ] `GET /v1/workers`, `GET /v1/workers/{worker_id}`: `online`/`offline` по heartbeat (15s)
-- [ ] `GET /health/live`, `GET /health/ready` (PostgreSQL + NATS), `GET /metrics`
-- [ ] Outbox Publisher: `FOR UPDATE SKIP LOCKED`, ожидание JetStream `PubAck`, retry с экспоненциальной задержкой и jitter, повторная публикация с тем же `Nats-Msg-Id`
-- [ ] Event Projector: идемпотентность по `event_id`, транзакционное обновление `tasks` + запись события, `Ack` после commit, `Nak` при временной ошибке, `Term` при невалидном событии
-- [ ] Отправка событий выполнения задач в сервер Centrifugo
-- [ ] Машина состояний задачи: терминальные статусы не перезаписываются запоздалыми событиями
-- [ ] Heartbeat Monitor: подписка `workers.heartbeat.*` (без queue group), in-memory карта воркеров, историю в PostgreSQL не сохранять
-- [ ] Метрики из раздела 15 plan.md
-- [ ] `POST /v1/workers/update`: обновление всех воркеров на указанную версию (опциональные фильтры `queue`, `language`); публикация команды broadcast в `workers.update` через Core NATS (best-effort, как отмена, не сохраняется в JetStream), `202`
-- [ ] `POST /v1/workers/{worker_id}/update`: обновление одного воркера на указанную версию; публикация в `workers.update.<worker_id>`, `404` для неизвестного воркера, `202`
-- [ ] Учёт `version` из heartbeat в карте воркеров: `GET /v1/workers` показывает текущую версию каждого воркера и прогресс rollout (сколько воркеров уже на целевой версии)
+- [x] Axum HTTP API: `POST /v1/tasks` (валидация, UUIDv7, транзакция `tasks` + `outbox`, `202`, идемпотентность по `Idempotency-Key`)
+- [x] `GET /v1/tasks/{task_id}`: статус, попытки, результат, последняя ошибка
+- [x] `GET /v1/tasks`: фильтры queue/status/kind и cursor pagination для внешних клиентов
+- [x] gRPC `TaskService` и `WorkerService` на общих application services: enqueue/get/list/cancel, `Watch` с resume по `event_id`, worker management, `SERVER_GRPC_ADDR`
+- [x] gRPC auth metadata, TLS, typed status codes, deadlines, keepalive, connection reuse, bounded streams и flow control
+- [x] `POST /v1/tasks/{task_id}/cancel`: `409` для терминальных задач, публикация в `tasks.cancel`, `202`
+- [x] `GET /v1/workers`, `GET /v1/workers/{worker_id}`: `online`/`offline` по heartbeat (15s)
+- [x] `GET /health/live`, `GET /health/ready` (PostgreSQL + NATS), `GET /metrics`
+- [x] Outbox Publisher: `FOR UPDATE SKIP LOCKED`, ожидание JetStream `PubAck`, retry с экспоненциальной задержкой и jitter, повторная публикация с тем же `Nats-Msg-Id`
+- [x] Event Projector: идемпотентность по `event_id`, транзакционное обновление `tasks` + запись события, `Ack` после commit, `Nak` при временной ошибке, `Term` при невалидном событии
+- [x] Отправка событий выполнения задач в сервер Centrifugo через официальный `centrifuge-client`
+- [x] Машина состояний задачи: терминальные статусы не перезаписываются запоздалыми событиями
+- [x] Heartbeat Monitor: подписка `workers.heartbeat.*` (без queue group), in-memory карта воркеров, историю в PostgreSQL не сохранять
+- [x] Метрики из раздела 15 plan.md
+- [x] `POST /v1/workers/update`: обновление всех воркеров на указанную версию (опциональные фильтры `queue`, `language`); публикация команды broadcast в `workers.update` через Core NATS (best-effort, как отмена, не сохраняется в JetStream), `202`
+- [x] `POST /v1/workers/{worker_id}/update`: обновление одного воркера на указанную версию; публикация в `workers.update.<worker_id>`, `404` для неизвестного воркера, `202`
+- [x] Учёт `version` из heartbeat в карте воркеров: `GET /v1/workers` показывает текущую версию каждого воркера и прогресс rollout (сколько воркеров уже на целевой версии)
 
 Проверка: интеграционные тесты 1–6, 17, 18, 37–40 из раздела 16 plan.md.
 

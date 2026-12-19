@@ -31,6 +31,7 @@
 | REST-сервер | Rust, Axum |
 | gRPC-сервер | Rust, `tonic` |
 | Control plane SDK | gRPC с Protobuf; Rust `tonic`, Go `google.golang.org/grpc` |
+| Centrifugo client | Официальный `centrifugal/centrifuge-rust` (`centrifuge-client`) |
 | Rust-клиент NATS | `async-nats` |
 | Go-клиент NATS | официальный `nats.go` |
 | Формат сообщений | JSON для NATS, Protobuf для gRPC |
@@ -248,7 +249,8 @@ task-platform/
 ├── migrations/
 │   ├── 0001_create_tasks.sql
 │   ├── 0002_create_outbox.sql
-│   └── 0003_create_task_events.sql
+│   ├── 0003_create_task_events.sql
+│   └── 0004_add_instance_id_to_task_events.sql
 │
 ├── deploy/
 │   ├── docker-compose.yaml
@@ -560,6 +562,7 @@ CREATE TABLE task_events (
     task_id     UUID NOT NULL,
     event_type  TEXT NOT NULL,
     worker_id   TEXT,
+    instance_id UUID,
     attempt     INTEGER,
     payload     JSONB NOT NULL,
     occurred_at TIMESTAMPTZ NOT NULL,
@@ -1081,7 +1084,11 @@ taskworker.Cancelled()
 ```text
 SERVER_HTTP_ADDR=0.0.0.0:8080
 SERVER_GRPC_ADDR=0.0.0.0:50051
+SERVER_GRPC_TLS_CERT=
+SERVER_GRPC_TLS_KEY=
 SERVER_API_TOKEN=change-me
+CENTRIFUGO_URL=ws://centrifugo:8000/connection/websocket
+CENTRIFUGO_API_TOKEN=
 NATS_URL=nats://nats-1:4222,nats://nats-2:4222,nats://nats-3:4222
 DATABASE_URL=postgres://...
 NATS_REPLICAS=3

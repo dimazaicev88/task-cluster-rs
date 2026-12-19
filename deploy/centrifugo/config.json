@@ -1,0 +1,18 @@
+{
+  "client": {
+    "insecure": true,
+    "allowed_origins": ["*"]
+  },
+  "channel": {
+    "without_namespace": {
+      "allow_subscribe_for_client": true,
+      "allow_subscribe_for_anonymous": true,
+      "allow_publish_for_client": true,
+      "allow_publish_for_anonymous": true,
+      "allow_publish_for_subscriber": true
+    }
+  },
+  "health": {
+    "enabled": true
+  }
+}

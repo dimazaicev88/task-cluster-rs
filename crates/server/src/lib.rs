@@ -1,4 +1,11 @@
+pub mod api;
+pub mod app;
 pub mod config;
+pub mod db;
+pub mod domain;
+pub mod grpc;
+pub mod metrics;
 pub mod nats;
 pub mod services;
 pub mod shutdown;
+pub mod state;

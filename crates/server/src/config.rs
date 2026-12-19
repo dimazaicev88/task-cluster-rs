@@ -28,8 +28,23 @@ pub struct ServerConfig {
     #[envconfig(from = "SERVER_HTTP_ADDR", default = "0.0.0.0:8080")]
     pub http_addr: String,
 
+    #[envconfig(from = "SERVER_GRPC_ADDR", default = "0.0.0.0:50051")]
+    pub grpc_addr: String,
+
+    #[envconfig(from = "SERVER_GRPC_TLS_CERT", default = "")]
+    pub grpc_tls_cert: String,
+
+    #[envconfig(from = "SERVER_GRPC_TLS_KEY", default = "")]
+    pub grpc_tls_key: String,
+
     #[envconfig(from = "SERVER_API_TOKEN", default = "")]
     pub api_token: String,
+
+    #[envconfig(from = "CENTRIFUGO_URL", default = "")]
+    pub centrifugo_url: String,
+
+    #[envconfig(from = "CENTRIFUGO_API_TOKEN", default = "")]
+    pub centrifugo_api_token: String,
 
     #[envconfig(from = "NATS_URL", default = "nats://127.0.0.1:4222")]
     pub nats_url: String,

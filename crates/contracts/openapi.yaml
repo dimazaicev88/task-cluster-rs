@@ -39,6 +39,45 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '409':
           $ref: '#/components/responses/Conflict'
+    get:
+      tags: [tasks]
+      summary: List tasks with cursor pagination
+      parameters:
+        - name: queue
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, running, retry, succeeded, failed, archived]
+        - name: kind
+          in: query
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        '200':
+          description: A page of tasks ordered by created_at and id descending.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /v1/tasks/{task_id}:
     get:
       tags: [tasks]
@@ -262,6 +301,17 @@ components:
         kind: example.blocking
         payload:
           duration_ms: 5000
+    TaskPage:
+      type: object
+      required: [tasks, next_cursor]
+      properties:
+        tasks:
+          type: array
+          items:
+            $ref: '#/components/schemas/TaskStatus'
+        next_cursor:
+          type: string
+          nullable: true
     TaskAccepted:
       type: object
       required: [task_id, status]

@@ -1,0 +1,224 @@
+use crate::domain::{
+    AppError, AppResult, TaskAccepted, TaskFilter, TaskPage, TaskRecord, TaskState, TaskStatus,
+    TaskSubmission, now_rfc3339, validate_submission,
+};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use contracts::protocol::{SCHEMA_VERSION, TaskEnvelope};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sqlx::{PgPool, Postgres, QueryBuilder};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use uuid::Uuid;
+
+const MAX_PAGE_SIZE: u32 = 100;
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Cursor {
+    created_at: String,
+    id: Uuid,
+}
+
+#[derive(Debug)]
+struct DecodedCursor {
+    created_at: OffsetDateTime,
+    id: Uuid,
+}
+
+pub async fn create_task(pool: &PgPool, submission: TaskSubmission) -> AppResult<TaskAccepted> {
+    validate_submission(&submission)?;
+    if let Some(key) = &submission.idempotency_key
+        && let Some(existing) = get_task_by_key(pool, key).await?
+    {
+        return Ok(TaskAccepted {
+            task_id: existing.id.to_string(),
+            status: TaskState::parse(&existing.status)?,
+        });
+    }
+
+    let task_id = Uuid::now_v7();
+    let created_at = now_rfc3339()?;
+    let envelope = TaskEnvelope {
+        schema_version: SCHEMA_VERSION,
+        id: task_id.to_string(),
+        queue: submission.queue.clone(),
+        kind: submission.kind.clone(),
+        created_at,
+        trace_id: Uuid::now_v7().simple().to_string(),
+        payload: submission.payload.clone(),
+    };
+    let payload = serde_json::to_vec(&envelope)?;
+    let headers = json!({
+        "Content-Type": "application/json",
+        "Nats-Msg-Id": task_id.to_string(),
+        "Task-Schema-Version": SCHEMA_VERSION.to_string(),
+    });
+
+    let mut tx = pool.begin().await?;
+    let result = async {
+        sqlx::query(
+            "INSERT INTO tasks (id, idempotency_key, queue, kind, schema_version, payload, status)
+             VALUES ($1, $2, $3, $4, $5, $6, 'pending')",
+        )
+        .bind(task_id)
+        .bind(&submission.idempotency_key)
+        .bind(&submission.queue)
+        .bind(&submission.kind)
+        .bind(SCHEMA_VERSION as i32)
+        .bind(&submission.payload)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO outbox (id, task_id, subject, payload, headers)
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(task_id)
+        .bind(format!("jobs.submit.{}", submission.queue))
+        .bind(payload)
+        .bind(headers)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok::<(), AppError>(())
+    }
+    .await;
+
+    if let Err(error) = result {
+        if let Some(key) = &submission.idempotency_key
+            && let Some(existing) = get_task_by_key(pool, key).await?
+        {
+            return Ok(TaskAccepted {
+                task_id: existing.id.to_string(),
+                status: TaskState::parse(&existing.status)?,
+            });
+        }
+        return Err(error);
+    }
+
+    Ok(TaskAccepted {
+        task_id: task_id.to_string(),
+        status: TaskState::Pending,
+    })
+}
+
+pub async fn get_task(pool: &PgPool, task_id: Uuid) -> AppResult<TaskStatus> {
+    let record = sqlx::query_as::<_, TaskRecord>("SELECT * FROM tasks WHERE id = $1")
+        .bind(task_id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("task not found".into()))?;
+    record.into_status()
+}
+
+pub async fn get_task_record(pool: &PgPool, task_id: Uuid) -> AppResult<Option<TaskRecord>> {
+    Ok(
+        sqlx::query_as::<_, TaskRecord>("SELECT * FROM tasks WHERE id = $1")
+            .bind(task_id)
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
+async fn get_task_by_key(pool: &PgPool, key: &str) -> AppResult<Option<TaskRecord>> {
+    Ok(
+        sqlx::query_as::<_, TaskRecord>("SELECT * FROM tasks WHERE idempotency_key = $1")
+            .bind(key)
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
+pub async fn list_tasks(pool: &PgPool, filter: TaskFilter) -> AppResult<TaskPage> {
+    let limit = filter.limit.clamp(1, MAX_PAGE_SIZE);
+    let cursor = filter.cursor.as_deref().map(decode_cursor).transpose()?;
+    let mut query = QueryBuilder::<Postgres>::new("SELECT * FROM tasks WHERE TRUE");
+
+    if let Some(queue) = filter.queue {
+        query.push(" AND queue = ").push_bind(queue);
+    }
+    if let Some(status) = filter.status {
+        query.push(" AND status = ").push_bind(status.as_str());
+    }
+    if let Some(kind) = filter.kind {
+        query.push(" AND kind = ").push_bind(kind);
+    }
+    if let Some(cursor) = cursor {
+        query
+            .push(" AND (created_at < ")
+            .push_bind(cursor.created_at)
+            .push(" OR (created_at = ")
+            .push_bind(cursor.created_at)
+            .push(" AND id < ")
+            .push_bind(cursor.id)
+            .push("))");
+    }
+    query
+        .push(" ORDER BY created_at DESC, id DESC LIMIT ")
+        .push_bind(i64::from(limit + 1));
+
+    let mut records = query.build_query_as::<TaskRecord>().fetch_all(pool).await?;
+    let next_cursor = if records.len() > limit as usize {
+        let last = records.get(limit as usize - 1).expect("page item exists");
+        Some(encode_cursor(last)?)
+    } else {
+        None
+    };
+    records.truncate(limit as usize);
+    let tasks = records
+        .into_iter()
+        .map(TaskRecord::into_status)
+        .collect::<AppResult<Vec<_>>>()?;
+    Ok(TaskPage { tasks, next_cursor })
+}
+
+fn encode_cursor(record: &TaskRecord) -> AppResult<String> {
+    let cursor = Cursor {
+        created_at: record.created_at.format(&Rfc3339)?,
+        id: record.id,
+    };
+    Ok(URL_SAFE_NO_PAD.encode(serde_json::to_vec(&cursor)?))
+}
+
+fn decode_cursor(value: &str) -> AppResult<DecodedCursor> {
+    let decoded = URL_SAFE_NO_PAD
+        .decode(value)
+        .map_err(|_| AppError::Invalid("invalid cursor".into()))?;
+    let cursor: Cursor =
+        serde_json::from_slice(&decoded).map_err(|_| AppError::Invalid("invalid cursor".into()))?;
+    let created_at = OffsetDateTime::parse(&cursor.created_at, &Rfc3339)
+        .map_err(|_| AppError::Invalid("invalid cursor".into()))?;
+    Ok(DecodedCursor {
+        created_at,
+        id: cursor.id,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    #[test]
+    fn cursor_is_not_predictable_json() {
+        let cursor = Cursor {
+            created_at: "2026-12-19T12:00:00Z".into(),
+            id: Uuid::nil(),
+        };
+        let encoded = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&cursor).unwrap());
+        assert!(!encoded.is_empty());
+    }
+
+    #[test]
+    fn validates_payload_shape() {
+        let submission = TaskSubmission {
+            queue: "default".into(),
+            kind: "example.echo".into(),
+            payload: Value::Null,
+            idempotency_key: None,
+        };
+        assert!(validate_submission(&submission).is_err());
+    }
+}

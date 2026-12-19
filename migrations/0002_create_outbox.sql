@@ -1,4 +1,4 @@
-CREATE TABLE outbox (
+CREATE TABLE IF NOT EXISTS outbox (
     id               UUID PRIMARY KEY,
     task_id          UUID NOT NULL REFERENCES tasks(id),
     subject          TEXT NOT NULL,
@@ -21,5 +21,5 @@ COMMENT ON COLUMN outbox.created_at IS 'Время создания записи
 COMMENT ON COLUMN outbox.published_at IS 'Время получения PubAck от JetStream; NULL означает, что публикация ещё не подтверждена.';
 COMMENT ON COLUMN outbox.last_error IS 'Описание последней ошибки публикации; используется для диагностики и повторных попыток.';
 
-CREATE INDEX outbox_unpublished_idx ON outbox (created_at)
+CREATE INDEX IF NOT EXISTS outbox_unpublished_idx ON outbox (created_at)
 WHERE published_at IS NULL;

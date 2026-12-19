@@ -1,4 +1,4 @@
-CREATE TABLE tasks (
+CREATE TABLE IF NOT EXISTS tasks (
     id               UUID PRIMARY KEY,
     idempotency_key  TEXT UNIQUE,
     queue            TEXT NOT NULL,
@@ -33,4 +33,4 @@ COMMENT ON COLUMN tasks.started_at IS 'Время начала выполнен�
 COMMENT ON COLUMN tasks.finished_at IS 'Время перехода задачи в терминальный статус; NULL для незавершённой задачи.';
 COMMENT ON COLUMN tasks.updated_at IS 'Время последнего изменения состояния задачи.';
 
-CREATE INDEX tasks_queue_status_idx ON tasks (queue, status);
+CREATE INDEX IF NOT EXISTS tasks_queue_status_idx ON tasks (queue, status);

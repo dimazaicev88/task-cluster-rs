@@ -106,7 +106,7 @@ fn worker_consumer_config(queue: &QueueConfig) -> Result<pull::Config, String> {
     })
 }
 
-fn event_projector_consumer_config() -> pull::Config {
+pub fn event_projector_consumer_config() -> pull::Config {
     pull::Config {
         durable_name: Some("SERVER_EVENT_PROJECTOR".into()),
         filter_subject: "tasks.events.>".into(),
