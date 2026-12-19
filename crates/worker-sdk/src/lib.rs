@@ -10,27 +10,12 @@ use futures_util::StreamExt;
 use std::error::Error;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
-use tracing_subscriber::EnvFilter;
 
 pub use config::WorkerConfig;
 
 pub type AnyError = Box<dyn Error + Send + Sync>;
 
 const MAX_DELIVER: i64 = 5;
-
-/// Инициализирует структурированное логирование (plan.md, раздел 15).
-pub fn init_tracing(log_format: &str) {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-
-    if log_format == "json" {
-        tracing_subscriber::fmt()
-            .json()
-            .with_env_filter(filter)
-            .init();
-    } else {
-        tracing_subscriber::fmt().with_env_filter(filter).init();
-    }
-}
 
 /// Pull-цикл воркера.
 pub async fn run(config: WorkerConfig) -> Result<(), AnyError> {

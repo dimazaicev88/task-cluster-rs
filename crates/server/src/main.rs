@@ -1,8 +1,5 @@
-mod config;
-mod nats;
-mod observability;
-mod shutdown;
-
+use common::observability;
+use server::{config, nats, shutdown};
 use std::error::Error;
 
 type AnyError = Box<dyn Error + Send + Sync>;
@@ -20,7 +17,6 @@ async fn main() -> Result<(), AnyError> {
             tracing::info!("nats resources provisioned");
         }
         "run" => {
-            config.validate_for_run()?;
             tracing::info!(
                 http_addr = %config.http_addr,
                 auth_enabled = !config.api_token.is_empty(),

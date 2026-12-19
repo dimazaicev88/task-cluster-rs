@@ -117,6 +117,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "common"
+version = "0.1.0"
+dependencies = [
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "const-oid"
 version = "0.9.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -887,6 +894,7 @@ dependencies = [
 name = "rust-worker"
 version = "0.1.0"
 dependencies = [
+ "common",
  "tokio",
  "worker-sdk",
 ]
@@ -1061,11 +1069,11 @@ name = "server"
 version = "0.1.0"
 dependencies = [
  "async-nats",
+ "common",
  "envconfig",
  "envro",
  "tokio",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -1660,6 +1668,7 @@ name = "worker-sdk"
 version = "0.1.0"
 dependencies = [
  "async-nats",
+ "common",
  "envconfig",
  "envro",
  "futures-util",

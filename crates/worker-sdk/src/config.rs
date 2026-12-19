@@ -1,41 +1,25 @@
+use common::duration::EnvDuration;
 use envconfig::Envconfig;
 use envro::load_dotenv_in_env_vars;
 use std::env;
-use std::str::FromStr;
-use std::time::Duration;
-
-/// Длительность в формате `60s` или просто в секундах (`60`).
-#[derive(Debug, Clone, Copy)]
-pub struct EnvDuration(pub Duration);
-
-impl FromStr for EnvDuration {
-    type Err = String;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        let seconds = value
-            .trim_end_matches('s')
-            .parse::<u64>()
-            .map_err(|_| format!("invalid duration: {value}"))?;
-        Ok(Self(Duration::from_secs(seconds)))
-    }
-}
 
 /// Конфигурация воркера (plan.md, раздел 14).
 #[derive(Envconfig, Debug, Clone)]
 pub struct WorkerConfig {
-    #[envconfig(from = "NATS_URL", default = "nats://127.0.0.1:4222")]
+
+    #[envconfig(from = "NATS_URL")]
     pub nats_url: String,
 
-    #[envconfig(from = "WORKER_ID", default = "")]
+    #[envconfig(from = "WORKER_ID")]
     pub worker_id: String,
 
-    #[envconfig(from = "WORKER_QUEUE", default = "default")]
+    #[envconfig(from = "WORKER_QUEUE")]
     pub queue: String,
 
-    #[envconfig(from = "WORKER_STREAM", default = "JOBS")]
+    #[envconfig(from = "WORKER_STREAM")]
     pub stream: String,
 
-    #[envconfig(from = "WORKER_CONSUMER", default = "WORKERS_DEFAULT")]
+    #[envconfig(from = "WORKER_CONSUMER")]
     pub consumer: String,
 
     #[envconfig(from = "WORKER_CONCURRENCY", default = "1")]
@@ -55,25 +39,25 @@ pub struct WorkerConfig {
 }
 
 impl WorkerConfig {
-    /// Загружает конфигурацию из переменных окружения (и `.env`, если есть).
+
     pub fn load() -> Result<Self, String> {
-        load_dotenv();
-        let mut config = Self::init_from_env().map_err(|e| e.to_string())?;
-        if config.worker_id.trim().is_empty() {
-            config.worker_id = default_worker_id();
+        let dir = env::current_dir().expect("can't get current dir");
+        let env_file = dir.join(".env");
+        if env_file.is_file() {
+            let _ = load_dotenv_in_env_vars(&env_file, false);
         }
+
+        let config = Self::init_from_env().map_err(|e| e.to_string())?;
         config.validate()?;
         Ok(config)
     }
 
     /// Валидация при старте (plan.md, раздел 14).
     pub fn validate(&self) -> Result<(), String> {
-        if self.worker_id.trim().is_empty() {
-            return Err("WORKER_ID must not be empty".into());
-        }
         if self.concurrency < 1 {
             return Err("WORKER_CONCURRENCY must be >= 1".into());
         }
+
         if !is_valid_queue_token(&self.queue) {
             return Err(format!(
                 "WORKER_QUEUE must be a single NATS subject token without dots and spaces: {}",
@@ -91,23 +75,10 @@ fn is_valid_queue_token(queue: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
 }
 
-fn load_dotenv() {
-    if let Ok(dir) = env::current_dir() {
-        let env_file = dir.join(".env");
-        if env_file.is_file() {
-            let _ = load_dotenv_in_env_vars(&env_file, false);
-        }
-    }
-}
-
-fn default_worker_id() -> String {
-    let hostname = env::var("HOSTNAME").unwrap_or_else(|_| "worker".into());
-    format!("{hostname}-{}", std::process::id())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     fn valid_config() -> WorkerConfig {
         WorkerConfig {
@@ -149,13 +120,6 @@ mod tests {
     #[test]
     fn accepts_valid_config() {
         assert!(valid_config().validate().is_ok());
-    }
-
-    #[test]
-    fn rejects_empty_worker_id() {
-        let mut config = valid_config();
-        config.worker_id = " ".into();
-        assert!(config.validate().is_err());
     }
 
     #[test]

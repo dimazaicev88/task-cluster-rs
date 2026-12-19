@@ -7,6 +7,7 @@ use std::time::Duration;
 /// Неизвестные поля игнорируются для обратной совместимости.
 #[derive(Debug, Deserialize)]
 pub struct Task {
+
     #[serde(default)]
     pub schema_version: u32,
 
