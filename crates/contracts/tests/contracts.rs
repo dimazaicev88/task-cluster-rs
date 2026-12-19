@@ -15,12 +15,14 @@ const BLOCKING_PAYLOAD_SCHEMA: &str = include_str!("../tasks/example-blocking-v1
 
 const TASK_GOLDEN: &str = include_str!("../examples/task.json");
 const EVENT_GOLDEN: &str = include_str!("../examples/event.json");
+const RESULT_GOLDEN: &str = include_str!("../examples/task-result.json");
+const CANCEL_GOLDEN: &str = include_str!("../examples/cancel-request.json");
 const HEARTBEAT_GOLDEN: &str = include_str!("../examples/heartbeat.json");
+const UPDATE_GOLDEN: &str = include_str!("../examples/worker-update.json");
 
 fn parse_json(source: &str) -> Value {
     serde_json::from_str(source).expect("contract file must contain valid JSON")
 }
-
 fn assert_valid(schema: &str, instance: &Value) {
     let schema = parse_json(schema);
     let validator = jsonschema::validator_for(&schema).expect("schema must compile");
@@ -28,7 +30,6 @@ fn assert_valid(schema: &str, instance: &Value) {
         panic!("JSON Schema validation failed: {error}\ninstance: {instance}");
     }
 }
-
 fn assert_round_trip<T>(golden: &Value)
 where
     T: DeserializeOwned + Serialize,
@@ -37,7 +38,6 @@ where
     let encoded = serde_json::to_value(decoded).expect("protocol value must serialize");
     assert_eq!(&encoded, golden);
 }
-
 fn with_unknown_field(mut value: Value) -> Value {
     value
         .as_object_mut()
@@ -45,26 +45,6 @@ fn with_unknown_field(mut value: Value) -> Value {
         .insert("future_optional_field".into(), json!({ "enabled": true }));
     value
 }
-
-fn cancel_request() -> Value {
-    json!({
-        "schema_version": 1,
-        "task_id": "019c3f4e-8a42-7c20-a812-6a4d6e4e52b4",
-        "requested_at": "2026-12-19T12:00:03Z"
-    })
-}
-
-fn worker_update() -> Value {
-    json!({
-        "schema_version": 1,
-        "version": "1.2.3",
-        "artifact_url": "https://artifacts.example.com/worker-1.2.3",
-        "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-        "queue": "default",
-        "language": "rust"
-    })
-}
-
 #[test]
 fn examples_validate_against_schemas() {
     let task = parse_json(TASK_GOLDEN);
@@ -74,36 +54,34 @@ fn examples_validate_against_schemas() {
     assert_valid(TASK_SCHEMA, &task);
     assert_valid(EVENT_SCHEMA, &event);
     assert_valid(RESULT_SCHEMA, &event["payload"]);
+    assert_eq!(event["payload"], parse_json(RESULT_GOLDEN));
     assert_valid(HEARTBEAT_SCHEMA, &heartbeat);
-    assert_valid(CANCEL_SCHEMA, &cancel_request());
-    assert_valid(UPDATE_SCHEMA, &worker_update());
+    assert_valid(CANCEL_SCHEMA, &parse_json(CANCEL_GOLDEN));
+    assert_valid(UPDATE_SCHEMA, &parse_json(UPDATE_GOLDEN));
 }
-
 #[test]
 fn example_payloads_validate_against_task_schemas() {
     let task = parse_json(TASK_GOLDEN);
     assert_valid(BLOCKING_PAYLOAD_SCHEMA, &task["payload"]);
     assert_valid(ECHO_PAYLOAD_SCHEMA, &json!({ "text": "hello" }));
 }
-
 #[test]
 fn rust_serialization_matches_golden_files() {
     assert_round_trip::<TaskEnvelope>(&parse_json(TASK_GOLDEN));
     assert_round_trip::<TaskEvent>(&parse_json(EVENT_GOLDEN));
     assert_round_trip::<WorkerHeartbeat>(&parse_json(HEARTBEAT_GOLDEN));
-    assert_round_trip::<TaskResult>(&parse_json(EVENT_GOLDEN)["payload"]);
-    assert_round_trip::<CancelRequest>(&cancel_request());
-    assert_round_trip::<WorkerUpdate>(&worker_update());
+    assert_round_trip::<TaskResult>(&parse_json(RESULT_GOLDEN));
+    assert_round_trip::<CancelRequest>(&parse_json(CANCEL_GOLDEN));
+    assert_round_trip::<WorkerUpdate>(&parse_json(UPDATE_GOLDEN));
 }
-
 #[test]
 fn unknown_optional_fields_are_ignored() {
     let task = with_unknown_field(parse_json(TASK_GOLDEN));
     let event = with_unknown_field(parse_json(EVENT_GOLDEN));
     let heartbeat = with_unknown_field(parse_json(HEARTBEAT_GOLDEN));
-    let result = with_unknown_field(parse_json(EVENT_GOLDEN)["payload"].clone());
-    let cancel = with_unknown_field(cancel_request());
-    let update = with_unknown_field(worker_update());
+    let result = with_unknown_field(parse_json(RESULT_GOLDEN).clone());
+    let cancel = with_unknown_field(parse_json(CANCEL_GOLDEN));
+    let update = with_unknown_field(parse_json(UPDATE_GOLDEN));
 
     serde_json::from_value::<TaskEnvelope>(task.clone()).unwrap();
     serde_json::from_value::<TaskEvent>(event.clone()).unwrap();
@@ -119,7 +97,6 @@ fn unknown_optional_fields_are_ignored() {
     assert_valid(CANCEL_SCHEMA, &cancel);
     assert_valid(UPDATE_SCHEMA, &update);
 }
-
 #[test]
 fn schemas_reject_a_different_protocol_version() {
     let mut task = parse_json(TASK_GOLDEN);

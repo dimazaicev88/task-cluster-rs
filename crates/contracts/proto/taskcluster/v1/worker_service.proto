@@ -1,0 +1,75 @@
+syntax = "proto3";
+
+package taskcluster.v1;
+
+option go_package = "github.com/dimazaicev88/task-cluster-rs/go/worker-sdk/gen/taskcluster/v1;taskclusterv1";
+
+service WorkerService {
+  rpc ListWorkers(ListWorkersRequest) returns (ListWorkersResponse);
+  rpc GetWorker(GetWorkerRequest) returns (WorkerStatus);
+  rpc UpdateWorkers(UpdateWorkersRequest) returns (UpdateWorkersResponse);
+}
+
+enum WorkerLanguage {
+  WORKER_LANGUAGE_UNSPECIFIED = 0;
+  WORKER_LANGUAGE_RUST = 1;
+  WORKER_LANGUAGE_GO = 2;
+}
+
+enum WorkerState {
+  WORKER_STATE_UNSPECIFIED = 0;
+  WORKER_STATE_ONLINE = 1;
+  WORKER_STATE_OFFLINE = 2;
+}
+
+message WorkerStatus {
+  string worker_id = 1;
+  string instance_id = 2;
+  WorkerLanguage language = 3;
+  string queue = 4;
+  uint32 capacity = 5;
+  uint32 in_flight = 6;
+  string started_at = 7;
+  string last_heartbeat_at = 8;
+  string version = 9;
+  WorkerState state = 10;
+  optional string artifact_sha256 = 11;
+}
+
+message RolloutProgress {
+  string target_version = 1;
+  uint32 total = 2;
+  uint32 updated = 3;
+}
+
+message ListWorkersRequest {
+  string queue = 1;
+}
+
+message ListWorkersResponse {
+  repeated WorkerStatus workers = 1;
+  optional RolloutProgress rollout = 2;
+}
+
+message GetWorkerRequest {
+  string worker_id = 1;
+}
+
+message UpdateWorkersRequest {
+  optional string worker_id = 1;
+  string version = 2;
+  string artifact_url = 3;
+  string sha256 = 4;
+  string queue = 5;
+  WorkerLanguage language = 6;
+}
+
+message UpdateWorkersResponse {
+  repeated WorkerUpdateResult results = 1;
+}
+
+message WorkerUpdateResult {
+  string worker_id = 1;
+  bool accepted = 2;
+  optional string error = 3;
+}

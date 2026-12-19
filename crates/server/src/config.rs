@@ -25,7 +25,6 @@ impl QueueConfig {
 /// Конфигурация сервера (plan.md, раздел 14).
 #[derive(Envconfig, Debug, Clone)]
 pub struct ServerConfig {
-    
     #[envconfig(from = "SERVER_HTTP_ADDR", default = "0.0.0.0:8080")]
     pub http_addr: String,
 

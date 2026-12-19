@@ -1,0 +1,111 @@
+syntax = "proto3";
+
+package taskcluster.v1;
+
+option go_package = "github.com/dimazaicev88/task-cluster-rs/go/worker-sdk/gen/taskcluster/v1;taskclusterv1";
+
+service TaskService {
+  rpc Enqueue(EnqueueRequest) returns (TaskAccepted);
+  rpc Get(GetTaskRequest) returns (TaskStatus);
+  rpc List(ListTasksRequest) returns (ListTasksResponse);
+  rpc Cancel(CancelTaskRequest) returns (CancelTaskResponse);
+  rpc Watch(WatchTaskRequest) returns (stream WatchResponse);
+}
+
+enum TaskState {
+  TASK_STATE_UNSPECIFIED = 0;
+  TASK_STATE_PENDING = 1;
+  TASK_STATE_RUNNING = 2;
+  TASK_STATE_RETRY = 3;
+  TASK_STATE_SUCCEEDED = 4;
+  TASK_STATE_FAILED = 5;
+  TASK_STATE_ARCHIVED = 6;
+}
+
+enum TaskEventType {
+  TASK_EVENT_TYPE_UNSPECIFIED = 0;
+  TASK_EVENT_TYPE_STARTED = 1;
+  TASK_EVENT_TYPE_PROGRESS = 2;
+  TASK_EVENT_TYPE_RETRYING = 3;
+  TASK_EVENT_TYPE_SUCCEEDED = 4;
+  TASK_EVENT_TYPE_FAILED = 5;
+  TASK_EVENT_TYPE_CANCEL_SIGNAL_RECEIVED = 6;
+}
+
+message EnqueueRequest {
+  string queue = 1;
+  string kind = 2;
+  bytes payload_json = 3;
+  string idempotency_key = 4;
+}
+
+message TaskAccepted {
+  string task_id = 1;
+  TaskState status = 2;
+}
+
+message GetTaskRequest {
+  string task_id = 1;
+}
+
+message TaskStatus {
+  string task_id = 1;
+  string queue = 2;
+  string kind = 3;
+  TaskState status = 4;
+  uint32 attempts = 5;
+  optional string worker_id = 6;
+  optional string result_json = 7;
+  optional string last_error = 8;
+  string created_at = 9;
+  optional string started_at = 10;
+  optional string finished_at = 11;
+  string updated_at = 12;
+}
+
+message ListTasksRequest {
+  string queue = 1;
+  optional TaskState status = 2;
+  string kind = 3;
+  string cursor = 4;
+  uint32 limit = 5;
+}
+
+message ListTasksResponse {
+  repeated TaskStatus tasks = 1;
+  optional string next_cursor = 2;
+}
+
+message CancelTaskRequest {
+  string task_id = 1;
+}
+
+message CancelTaskResponse {
+  string task_id = 1;
+  bool accepted = 2;
+  TaskState current_status = 3;
+}
+
+message WatchTaskRequest {
+  string task_id = 1;
+  optional string resume_after_event_id = 2;
+}
+
+message WatchResponse {
+  oneof message {
+    TaskStatus current_status = 1;
+    TaskEvent event = 2;
+  }
+}
+
+message TaskEvent {
+  uint32 schema_version = 1;
+  string event_id = 2;
+  string task_id = 3;
+  TaskEventType event_type = 4;
+  string worker_id = 5;
+  string instance_id = 6;
+  uint32 attempt = 7;
+  string occurred_at = 8;
+  bytes payload_json = 9;
+}

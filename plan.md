@@ -4,7 +4,7 @@
 
 Реализовать распределённый сервер задач со следующими характеристиками:
 
-- сервер принимает задачи через HTTP API;
+- сервер принимает задачи через публичный HTTP API и gRPC API для SDK;
 - NATS JetStream используется для надёжной доставки;
 - поддерживается до 2000 воркеров в отдельных LXC-контейнерах;
 - каждый воркер имеет настраиваемую конкурентность;
@@ -28,11 +28,13 @@
 
 | Компонент | Решение |
 |---|---|
-| HTTP-сервер | Rust, Axum |
+| REST-сервер | Rust, Axum |
+| gRPC-сервер | Rust, `tonic` |
+| Control plane SDK | gRPC с Protobuf; Rust `tonic`, Go `google.golang.org/grpc` |
 | Rust-клиент NATS | `async-nats` |
 | Go-клиент NATS | официальный `nats.go` |
-| Формат сообщений | JSON |
-| Описание контрактов | JSON Schema и OpenAPI |
+| Формат сообщений | JSON для NATS, Protobuf для gRPC |
+| Описание контрактов | JSON Schema, OpenAPI и Protobuf |
 | Идентификатор задачи | UUIDv7 в строковом представлении |
 | Состояние задач | PostgreSQL |
 | Надёжная публикация из БД | Transactional Outbox |
@@ -69,7 +71,7 @@
 ┌──────────────────────────────────────────────┐
 │                   Server                     │
 │                                              │
-│ HTTP API                                     │
+│ HTTP API + gRPC API для SDK                  │
 │ Outbox Publisher ───────────┐                │
 │ Event Projector             │                │
 │ Heartbeat Monitor           │                │
@@ -104,7 +106,36 @@ Workers ──heartbeat──> Server
 Server  ──cancel─────> Все workers
 ```
 
-Сервер не выбирает конкретный воркер и не поддерживает с ним постоянное HTTP-соединение.
+Сервер не выбирает конкретный воркер и не поддерживает с ним постоянное HTTP-соединение. Синхронные вызовы SDK и подписка на события задачи используют gRPC; доставка задач и надёжных событий остаётся в NATS.
+
+### 3.1. Выводы из `console-server` и `tqs`
+
+Анализ `console-server` и используемого им сервиса `tqs` подтвердил две модели использования воркеров:
+
+- внутренний Go-воркер на Asynq/Redis выполняет оркестрацию LXC, K8s и БД: один процесс обслуживает одну очередь, масштабирование выполняется добавлением реплик на ту же очередь;
+- внешние TQS-воркеры выполняют команды на конкретных машинах: `console-server` обращается к ним через HTTP, передаёт bash-команды, скрипты и файлы, затем опрашивает статус по `queue + task_id` или ожидает несколько задач группы.
+
+Реализация `tqs` добавляет важные детали: воркер одновременно слушает основную очередь и `<queue>-environment` с независимой concurrency; версия, concurrency и hash бинарника кодируются в имени служебной очереди; stdout/stderr передаются в Centrifugo по мере выполнения; self-update скачивает бинарник из QAR и перезапускает systemd-сервис. Типы задач — `cli-command`, `execute-script`, `file-upload`, `self-update`, retention результата — 8 часов.
+
+Имена внутренних очередей кодируют тип операции, группу проектов и контур: `db-<group>`, `k8s-<group>`, `slim-<group>`, `pull-<group>`, `command-<group>`, `autotest-<group>`, `scheduler`; вне production добавляется `-<env>`. Для команд на конкретной LXC очередь совпадает с hostname. Обычные очереди работают с `Concurrency = 1`, автотестовые — с `Concurrency = 5`.
+
+Для текущего проекта принимаются следующие правила:
+
+- SDK поддерживает несколько очередей, но эксплуатационный профиль по умолчанию — одна очередь на процесс воркера; масштабирование — дополнительные реплики;
+- имена очередей формируются централизованно из типа нагрузки, группы и контура либо hostname; ручное размножение строк конфигурации не допускается;
+- операции с общим состоянием и нарушающие идемпотентность side effects выполняются с `concurrency = 1`; повышать конкурентность можно только после подтверждения безопасности конкретного `kind`;
+- длительные команды используют `Progress`, а не фиксированный retention на 720 часов; таймаут выполнения и таймаут ожидания клиентом разделяются;
+- текущая политика `max_deliver = 5`, retry и DLQ сохраняется; поведение `MaxRetry(0)` из `console-server` не переносится, а ручной recovery выполняется через повторную постановку из DLQ;
+- shutdown обязан прекратить получение новых задач и дождаться активных в пределах `WORKER_SHUTDOWN_TIMEOUT`; обрыв долгих задач сразу по `SIGTERM` не считается корректным завершением;
+- scheduler выделяется в отдельную роль с одним активным экземпляром на расписание и контур, чтобы реплики воркеров не порождали дубликаты cron-задач;
+- основная и вспомогательная `<queue>-environment` очереди имеют независимые consumer и concurrency, поэтому длительная команда не блокирует доставку environment;
+- версия и checksum бинарника передаются в heartbeat, а служебные очереди с метаданными в имени не создаются;
+- live-логи имеют отдельный поток с ограниченной буферизацией; сохранение финального результата не зависит от доступности Centrifugo;
+- rollout хранит целевую версию до её подтверждения и повторяет best-effort команду при появлении устаревшего воркера online, включая возврат после offline;
+- `tqs` и `console-server` встраивают Rust или Go SDK и создают собственных воркеров с собственными обработчиками; producer client, worker и inspector следуют модели Asynq;
+- legacy HTTP-адаптер нужен только для существующих вызовов без миграции на SDK; групповые команды и доменные связи `app_uid ↔ task_id` остаются в коде приложений и не усложняют универсальное ядро.
+
+Источники `console-server`: `cmd/worker/worker.go`, `internal/worker/common_worker.go`, `internal/worker/tasks/add_tasks.go`, `internal/settings/server_config.go`, `internal/lib/tqs/tqs.go`, `internal/worker/steps/handler_command_group.go`, `artifacts/install_tqs_worker*.sh`. Источники `tqs`: `internal/routes/routes.go`, `internal/workers/common_worker.go`, `internal/workers/handlers/`, `internal/handlers/`, `internal/qar/qar_service.go`, `internal/writers/`.
 
 ---
 
@@ -131,10 +162,17 @@ task-platform/
 │   │   ├── examples/
 │   │   │   ├── task.json
 │   │   │   ├── event.json
+│   │   │   ├── task-result.json
+│   │   │   ├── cancel-request.json
+│   │   │   ├── worker-update.json
+│   │   │   ├── enqueue-request.pb
 │   │   │   └── heartbeat.json
 │   │   ├── tasks/
 │   │   │   ├── example-echo-v1.schema.json
 │   │   │   └── example-blocking-v1.schema.json
+│   │   ├── proto/taskcluster/v1/
+│   │   │   ├── task_service.proto
+│   │   │   └── worker_service.proto
 │   │   ├── src/
 │   │   │   ├── lib.rs
 │   │   │   └── protocol.rs
@@ -147,6 +185,10 @@ task-platform/
 │   │       ├── main.rs
 │   │       ├── config.rs
 │   │       ├── api/
+│   │       │   ├── mod.rs
+│   │       │   ├── tasks.rs
+│   │       │   └── workers.rs
+│   │       ├── grpc/
 │   │       │   ├── mod.rs
 │   │       │   ├── tasks.rs
 │   │       │   └── workers.rs
@@ -529,9 +571,11 @@ CREATE TABLE task_events (
 
 ---
 
-## 8. HTTP API
+## 8. API
 
-Реализовать и описать в OpenAPI.
+### 8.1. Публичный REST API
+
+Реализовать и описать в OpenAPI. REST используется внешними и legacy-клиентами; SDK применяет gRPC из раздела 8.2.
 
 Аутентификация: опциональный статический bearer-токен `SERVER_API_TOKEN`. Если переменная не задана, API работает без аутентификации — это допустимо только для локальной разработки.
 
@@ -573,9 +617,10 @@ Content-Type: application/json
 
 ```http
 GET /v1/tasks/{task_id}
+GET /v1/tasks?queue=&status=&kind=&cursor=&limit=
 ```
 
-Возвращать статус, попытки, результат и последнюю ошибку.
+Возвращать статус, попытки, результат и последнюю ошибку. Список предназначен для внешних клиентов, поддерживает фильтры queue/status/kind и cursor pagination с ограниченным `limit`; `TaskInspector` вызывает эквивалентный gRPC `List`.
 
 ### Отмена активной задачи
 
@@ -614,6 +659,73 @@ GET /metrics
 ```
 
 Readiness должна проверять доступность PostgreSQL и NATS.
+
+### 8.2. gRPC API для SDK
+
+Синхронный control plane SDK использует gRPC с Protobuf вместо REST: бинарная сериализация, переиспользование соединений и server-streaming сокращают накладные расходы на enqueue, статусы и ожидание событий. REST и gRPC вызывают одни application services и имеют одинаковую семантику состояний.
+
+Контракты находятся в `crates/contracts/proto/taskcluster/v1/`, пакет — `taskcluster.v1`:
+
+```protobuf
+service TaskService {
+  rpc Enqueue(EnqueueRequest) returns (TaskAccepted);
+  rpc Get(GetTaskRequest) returns (TaskStatus);
+  rpc List(ListTasksRequest) returns (ListTasksResponse);
+  rpc Cancel(CancelTaskRequest) returns (CancelTaskResponse);
+  rpc Watch(WatchTaskRequest) returns (stream WatchResponse);
+}
+
+service WorkerService {
+  rpc ListWorkers(ListWorkersRequest) returns (ListWorkersResponse);
+  rpc GetWorker(GetWorkerRequest) returns (WorkerStatus);
+  rpc UpdateWorkers(UpdateWorkersRequest) returns (UpdateWorkersResponse);
+}
+```
+
+Правила:
+
+- `EnqueueRequest` содержит queue/kind, `payload_json` в байтовом представлении и `idempotency_key`; JSON payload сохраняет числа без потери точности и валидируется по существующей схеме `kind`; `List` повторяет REST-фильтры и cursor pagination;
+- `Watch` возвращает текущее состояние и последующие события, поддерживает `resume_after_event_id`; `TaskClient::wait` использует этот stream вместо polling;
+- при reconnect stream создаётся повторно с backoff и последним подтверждённым `event_id`, поэтому события не теряются и не дублируются на клиенте;
+- stream имеет bounded buffer и flow control; медленный клиент не блокирует Event Projector;
+- клиенты переиспользуют gRPC-канал, задают deadline на unary RPC и keepalive на долгих streams; создание соединения на каждый вызов запрещено;
+- ошибки мапятся в `INVALID_ARGUMENT`, `NOT_FOUND`, `FAILED_PRECONDITION`, `UNAVAILABLE`, `DEADLINE_EXCEEDED`; retry enqueue выполняется только с idempotency key;
+- токен передаётся в metadata `authorization`, production-соединения используют TLS; размер сообщения и время stream ограничиваются конфигурацией;
+- Protobuf генерирует типы для Rust и Go из одного источника; ручное расхождение полей и числовых enum не допускается.
+
+Heartbeat, best-effort cancel и worker update продолжают использовать Core NATS. Доставка задач, подтверждения `PubAck`, retry и DLQ продолжают использовать JetStream.
+
+### 8.3. TQS-совместимость (Этап 9)
+
+Основной API остаётся асинхронным. Основной способ интеграции `tqs` и `console-server` — Rust или Go SDK: приложение создаёт `TaskClient`, регистрирует собственные обработчики через `Worker` и при необходимости использует `TaskInspector`. Отдельный HTTP-адаптер требуется только для legacy-вызовов, которые ещё не переведены на SDK; он преобразует legacy-поля в версионированные `kind` и payload основной системы.
+
+| Legacy-вызов | Преобразование |
+|---|---|
+| `POST /api/v2/queues/{queue}/tasks/bash` | Создать задачу `shell.command`, вернуть HTTP 200 и `taskID`; очередь уже известна клиенту из path. |
+| `POST /api/v2/queues/{queue}/tasks/bash-script` | Создать задачу `shell.script` с содержимым скрипта либо ссылкой на артефакт. |
+| `POST /api/v2/queues/{queue}/tasks/bash/sync` | Создать задачу и ожидать результат через `GET /v1/tasks/{task_id}`; вернуть `msg`, `err`, `lastError`, `status`. |
+| `POST /api/v2/queues/{queue}/tasks/upload/list` | Принять multipart `filesInfo + files`, сохранить артефакты и создать задачу доставки; после успешного завершения вернуть 204. |
+| `GET /api/v2/queues/{queue}/tasks/{task_id}` | Вернуть legacy-поля `status` и `lastError` по данным основной задачи. |
+| `GET .../tasks/status/{status}/all`, `GET .../tasks?status=&commandContains=` | Вернуть идентификаторы через paginated `GET /v1/tasks` с фильтрами queue/status/kind и поиском команды в безопасном индексируемом представлении. |
+| `DELETE /api/v2/queues/{queue}/tasks/{task_id}` | Инициировать cancel и дождаться терминального состояния в пределах timeout; создать tombstone адаптера без удаления audit-истории ядра. |
+| `POST .../tasks/workers/update`, `POST /api/v2/queues/tasks/workers/update-all` | Преобразовать версию в artifact metadata и вызвать обновление одного или всех подходящих воркеров; вернуть результат по каждому воркеру. |
+| `GET /api/v2/server/{name}` | Найти online-воркер по очереди и вернуть `serverID = worker_id`; использовать heartbeat-карту вместо Asynq Inspector. |
+
+Для списков задач обязательны cursor pagination и ограничение размера страницы; неограниченный dump PostgreSQL или NATS недопустим. Поиск по команде выполняется по отдельному безопасному полю, без сканирования секретного payload.
+
+Execution timeout команды по умолчанию — 60 секунд. Sync-запрос использует polling раз в секунду либо legacy `pollingTime` в миллисекундах; его таймаут ожидания не отменяет задачу без явного cancel-запроса. Upload ожидает завершение до 60 секунд. Большие файлы передаются воркеру как `artifact_url + sha256`, а не как payload NATS. При `replace = false` существующий файл остаётся без изменений и считается успешно обработанным.
+
+Payload команд включает `command` либо `script`, `cwd`, `env`, `timeout`, `centrifugo_channel` и клиентский `selfUID`. Результат содержит `stdout`, `stderr`, `exit_code`, `started_at` и `finished_at`. Секреты из env, команды с учётными данными и чувствительный stdout/stderr не записывать в логи по умолчанию. Наследование всего окружения хоста отключено: разрешённый базовый env задаётся конфигурацией воркера.
+
+Live stdout/stderr публикуются в `tqs/task-log/<queue>` или заданный канал с `task_id`, `selfUID`, направлением потока и монотонным sequence number. Поток имеет bounded buffer и backpressure policy; недоступность Centrifugo не меняет `exit_code` и не мешает сохранить финальный результат. Размер сохраняемого вывода ограничен конфигурацией, при переполнении сохраняются начало и конец с признаком truncation.
+
+Статусы адаптера отображаются так: `pending` → `pending`, `running` → `active`, `retry` → `retry`/`scheduled`, `succeeded` → `completed`, `failed/archived` → `archived`. Legacy retention 8 часов реализуется видимостью записей адаптера; audit-история ядра физически не удаляется. Клиентский `app_uid ↔ task_id` остаётся в доменном хранилище `console-server`; адаптер не дублирует `tqs_task`.
+
+Heartbeat расширяется необязательным `artifact_sha256`, который вместе с `version` заменяет служебную `version=...` очередь. Legacy `concurrency` и `redisUrl` преобразуются в валидируемые изменения concurrency и `NATS_URL`; произвольные broker URL не принимаются без allowlist. После изменения concurrency heartbeat подтверждает новую capacity, а `max_ack_pending`/`max_waiting` пересчитываются от новой суммарной ёмкости очереди. Rollout хранит target version, ожидает heartbeat с новыми version/checksum и повторяет команду устаревшему воркеру после reconnect.
+
+Для групповой команды адаптер создаёт независимые задачи на очереди hostname, ожидает их параллельно и публикует результат по каждой машине. Итог группы должен различать полный успех, частичный успех и ошибку постановки; повторная обработка родительской задачи не должна безусловно дублировать уже созданные дочерние задачи — для fan-out используется идемпотентный ключ `<parent_task_id>:<hostname>`.
+
+Scheduler использует тот же API создания задач, имеет явную timezone и единственный активный экземпляр на набор расписаний. Репликация scheduler допускается только с leader election или эквивалентной блокировкой.
 
 ---
 
@@ -671,9 +783,52 @@ $JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.JOBS.<consumer>
 
 ---
 
-## 10. Rust Worker SDK
+## 10. Rust SDK
 
-### Публичный API
+### Модель, аналогичная Asynq
+
+Rust и Go SDK предоставляют одинаковый набор компонентов:
+
+| Компонент | Аналог Asynq | Назначение |
+|---|---|---|
+| `TaskClient` | `asynq.Client` | Enqueue, idempotency options и ожидание результата через gRPC. |
+| `TaskInspector` | `asynq.Inspector` | Получение, поиск и отмена задач через gRPC. |
+| `Worker` + handler registry | `asynq.Server` + `ServeMux` | Получение задач из JetStream и вызов обработчиков приложения. |
+| `Scheduler` | `asynq.Scheduler` | Постановка периодических задач через `TaskClient` с защитой от дублей. |
+
+Producer и inspector подключаются только к gRPC API сервера и не требуют NATS credentials. Worker подключается к JetStream. Приложение может создавать все компоненты в одном процессе или разделять producer и consumer по процессам.
+
+### Producer и inspector на Rust
+
+```rust
+let client = TaskClient::new(ClientConfig {
+    grpc_addr: server_grpc_addr,
+    api_token,
+    ..Default::default()
+});
+
+let accepted = client.enqueue(TaskSubmission {
+    queue: "default".into(),
+    kind: "example.blocking".into(),
+    payload: serde_json::json!({ "duration_ms": 5000 }),
+    idempotency_key: Some("console-request-42".into()),
+}).await?;
+
+let result = client.wait(
+    &accepted.task_id,
+    WaitOptions {
+        timeout: Duration::from_secs(60),
+    },
+).await?;
+
+let inspector = TaskInspector::new(client.config().clone());
+let task = inspector.get(&accepted.task_id).await?;
+inspector.cancel(&accepted.task_id).await?;
+```
+
+`TaskClient::wait` использует `TaskService.Watch` и не отменяет задачу при истечении ожидания. Автоматический retry gRPC-вызова enqueue разрешён только при заданном `idempotency_key`; без него сетевой таймаут возвращается с неизвестным результатом, который клиент должен разрешить явно.
+
+### Создание воркера на Rust
 
 ```rust
 Worker::new(WorkerConfig {
@@ -688,6 +843,8 @@ Worker::new(WorkerConfig {
 .run()
 .await?;
 ```
+
+Обработчики и их `kind` принадлежат приложению: `tqs` регистрирует команды и файлы, `console-server` — операции LXC/K8s/БД. Добавление нового обработчика не требует изменения сервера или SDK.
 
 ### Обработчик
 
@@ -756,9 +913,43 @@ pub enum TaskError {
 
 ---
 
-## 11. Go Worker SDK
+## 11. Go SDK
 
-Публичный API должен быть аналогичен Rust:
+Публичный API имеет ту же модель `TaskClient` + `TaskInspector` + `Worker` + `Scheduler`, что и Rust SDK.
+
+### Producer и inspector на Go
+
+```go
+client, err := taskworker.NewClient(taskworker.ClientConfig{
+    GRPCAddr: serverGRPCAddr,
+    APIToken: apiToken,
+})
+if err != nil {
+    return err
+}
+
+accepted, err := client.Enqueue(ctx, taskworker.TaskSubmission{
+    Queue:          "default",
+    Kind:           "example.blocking",
+    Payload:        map[string]any{"duration_ms": 5000},
+    IdempotencyKey: "console-request-42",
+})
+if err != nil {
+    return err
+}
+
+result, err := client.Wait(ctx, accepted.TaskID, taskworker.WaitOptions{
+    Timeout: time.Minute,
+})
+
+inspector := taskworker.NewInspector(client.Config())
+task, err := inspector.Get(ctx, accepted.TaskID)
+err = inspector.Cancel(ctx, accepted.TaskID)
+```
+
+`Wait` не отменяет задачу по истечении ожидания. Правила idempotency и retry совпадают с Rust SDK.
+
+### Создание воркера на Go
 
 ```go
 worker, err := taskworker.New(taskworker.Config{
@@ -769,9 +960,12 @@ worker, err := taskworker.New(taskworker.Config{
     WorkerID:    workerID,
     Concurrency: concurrency,
 })
+if err != nil {
+    return err
+}
 ```
 
-Регистрация:
+Регистрация и запуск:
 
 ```go
 worker.Handle("example.blocking", func(
@@ -788,6 +982,8 @@ worker.Handle("example.blocking", func(
         // Следующий этап работы.
     }
 })
+
+err = worker.Run(ctx)
 ```
 
 Ошибки:
@@ -874,6 +1070,8 @@ taskworker.Cancelled()
 
 Принудительное убийство процессов задач в первую версию не включать.
 
+`TimeoutStopSec` в systemd и termination grace period в оркестраторе должны превышать `WORKER_SHUTDOWN_TIMEOUT` с запасом на завершение процесса. При истечении внутреннего timeout воркер прекращает pull и завершает процесс по явной политике; незавершённые задачи остаются без `Ack` и становятся доступны для повторной доставки после `ack_wait`.
+
 ---
 
 ## 14. Конфигурация
@@ -882,6 +1080,7 @@ taskworker.Cancelled()
 
 ```text
 SERVER_HTTP_ADDR=0.0.0.0:8080
+SERVER_GRPC_ADDR=0.0.0.0:50051
 SERVER_API_TOKEN=change-me
 NATS_URL=nats://nats-1:4222,nats://nats-2:4222,nats://nats-3:4222
 DATABASE_URL=postgres://...
@@ -895,6 +1094,8 @@ LOG_FORMAT=json
 ### Воркер
 
 ```text
+SERVER_GRPC_ADDR=task-server:50051
+SERVER_API_TOKEN=change-me
 NATS_URL=nats://nats-1:4222,nats://nats-2:4222,nats://nats-3:4222
 WORKER_ID=worker-lxc-001
 WORKER_QUEUE=default
@@ -906,6 +1107,8 @@ WORKER_HEARTBEAT_INTERVAL=5s
 WORKER_SHUTDOWN_TIMEOUT=30s
 LOG_FORMAT=json
 ```
+
+`SERVER_GRPC_ADDR` и `SERVER_API_TOKEN` нужны при использовании `TaskClient`/`TaskInspector`; consumer-only воркеру достаточно NATS-конфигурации.
 
 Валидация при старте:
 
@@ -934,6 +1137,10 @@ worker_concurrency
 worker_heartbeat_total
 cancel_signals_sent_total
 cancel_signals_received_total
+grpc_requests_total
+grpc_request_duration_seconds
+grpc_active_streams
+grpc_stream_events_total
 nats_reconnects_total
 jetstream_redeliveries_total
 outbox_pending
@@ -1015,6 +1222,28 @@ Provision выполняется отдельными административ
 16. Graceful shutdown прекращает получение новых задач.
 17. Повторная обработка события не дублирует запись в БД.
 18. Повторный `Idempotency-Key` не создаёт вторую задачу.
+19. TQS-адаптер выполняет async/sync bash-команду и возвращает `stdout`, `stderr` и `exit_code`.
+20. Таймаут синхронного ожидания не отменяет задачу без явного cancel-запроса.
+21. Задача доставки файла проверяет `sha256`, атомарно заменяет файл и не превышает лимит payload NATS.
+22. Групповая команда агрегирует успех, частичный успех и ошибки; её повтор не дублирует дочерние задачи.
+23. Несколько реплик scheduler не создают дубликаты одного срабатывания cron.
+24. При `SIGTERM` воркер прекращает pull, продолжает `Progress` и подтверждает завершённую долгую задачу.
+25. Legacy list/search возвращает корректные идентификаторы с pagination, а `GET /api/v2/server/{name}` находит online-воркер по очереди.
+26. Legacy `DELETE` отменяет активную задачу и создаёт tombstone без удаления audit-истории.
+27. Multipart upload возвращает 204, соблюдает `replace = false` и завершается по timeout без зависшего HTTP-запроса.
+28. Live stdout/stderr сохраняют порядок и `selfUID`; недоступность Centrifugo не меняет результат команды.
+29. Обновление одного/всех воркеров проверяет version/checksum, применяет разрешённые concurrency/NATS_URL, пересчитывает consumer limits и продолжает rollout после reconnect.
+30. Занятая основная очередь не блокирует `<queue>-environment`; лимиты concurrency соблюдаются независимо.
+31. Timeout/cancel завершает всю процессную группу, временный скрипт удаляется, сохранённый вывод ограничен и помечен как truncated.
+32. Legacy defaults, `pollingTime`, mapping статусов и поля `msg/err/lastError/status` совпадают с `tqs`.
+33. Rust `TaskClient` ставит задачу с idempotency key, а Go-воркер выполняет её собственным обработчиком без изменения сервера.
+34. Go `TaskClient` ставит задачу, а Rust-воркер выполняет её; `TaskInspector` возвращает статус и результат.
+35. gRPC retry enqueue с одним idempotency key не создаёт дубликат; timeout `Wait` не отменяет задачу.
+36. Reference-интеграции `console-server` и `tqs` создают воркеров через оба SDK, регистрируют собственные `kind` и проходят cross-language сценарии producer/consumer.
+37. `GET /v1/tasks` применяет фильтры queue/status/kind и сохраняет корректный порядок cursor pagination без дублей и пропусков.
+38. gRPC `Enqueue/Get/List/Cancel` имеют семантику REST и возвращают корректные status codes и typed errors в обоих SDK.
+39. `Watch` доставляет текущее состояние и события без polling, возобновляется по `event_id` и не допускает дубликатов после reconnect.
+40. SDK переиспользует gRPC-канал, соблюдает deadline и flow control; медленный `Watch`-клиент не блокирует обработку других задач.
 
 ### Reliability-тесты
 
@@ -1042,7 +1271,9 @@ Provision выполняется отдельными административ
 - массовый запуск и reconnect с jitter;
 - очередь из большого backlog;
 - `max_ack_pending` и `max_waiting` не ограничивают запланированную ёмкость;
-- heartbeat остаётся своевременным при полностью занятых blocking-пулах.
+- heartbeat остаётся своевременным при полностью занятых blocking-пулах;
+- gRPC enqueue/get имеет измеренные throughput и p95/p99 latency при переиспользовании соединений; результат сравнивается с REST baseline;
+- одновременные `Watch`-streams и массовый reconnect не исчерпывают память сервера и соблюдают flow control.
 
 ---
 
@@ -1069,8 +1300,9 @@ go test ./...
 ### Этап 2. Контракты
 
 - Написать JSON Schema и OpenAPI.
-- Добавить Rust- и Go-структуры.
-- Добавить cross-language golden tests.
+- Добавить Protobuf `TaskService` и `WorkerService`, включая `Watch` с resume по `event_id`.
+- Сгенерировать Rust- и Go-структуры и gRPC-клиенты из одного Protobuf-источника.
+- Добавить cross-language golden tests и compatibility-тесты Protobuf.
 
 ### Этап 3. Provision и PostgreSQL
 
@@ -1082,6 +1314,7 @@ go test ./...
 ### Этап 4. Сервер
 
 - Реализовать HTTP API.
+- Реализовать gRPC `TaskService` и `WorkerService` на тех же application services, включая `Watch`, TLS, deadlines и flow control.
 - Реализовать Outbox Publisher.
 - Реализовать Event Projector.
 - Реализовать heartbeat monitor.
@@ -1089,6 +1322,8 @@ go test ./...
 
 ### Этап 5. Rust SDK
 
+- `TaskClient` для enqueue/wait и `TaskInspector` для get/list/cancel через gRPC, включая `Watch`, idempotency и typed errors.
+- Пример приложения, которое одновременно создаёт client и воркера с собственным обработчиком.
 - Pull consumer.
 - Semaphore.
 - Blocking runner.
@@ -1100,7 +1335,8 @@ go test ./...
 
 ### Этап 6. Go SDK
 
-- Повторить поведение Rust SDK.
+- Повторить поведение Rust SDK, включая `TaskClient`, `TaskInspector`, `Wait` и idempotency.
+- Добавить пример создания producer и воркера с собственным обработчиком.
 - Использовать `context.Context`.
 - Добавить semaphore, cancellation, heartbeat и shutdown.
 - Добавить пример `go-worker`.
@@ -1112,15 +1348,35 @@ go test ./...
 - Обработка panic.
 - Идемпотентность API и Event Projector.
 - Reconnect и backoff.
+- Manual requeue из DLQ для восстановления после устранения постоянной ошибки.
 - Все reliability-тесты.
 
 ### Этап 8. Эксплуатация
 
-- Systemd unit для LXC.
+- Systemd unit для LXC с `Restart=always`, backoff и корректным `TimeoutStopSec`.
+- Профиль одной очереди на процесс и шаблон запуска нескольких реплик.
 - Примеры переменных окружения.
 - Настройка NATS TLS и permissions.
+- Атомарная замена бинарника с проверкой `sha256`, подтверждением запуска heartbeat и откатом при неуспешной проверке.
 - Runbook по добавлению очереди, воркера и нового `kind`.
 - Нагрузочные сценарии и dashboard.
+
+### Этап 9. Совместимость со сценариями `console-server` и `tqs`
+
+- Создать reference-интеграции `console-server` и `tqs`, которые используют `TaskClient`/`TaskInspector` через gRPC и создают собственных воркеров через Rust и Go SDK по модели Asynq.
+- Доказать обе cross-language комбинации: Rust producer → Go worker и Go producer → Rust worker; новые доменные `kind` не требуют изменений сервера.
+- Добавить версионированные payload-схемы `shell.command`, `shell.script` и доставки файлов с `artifact_url + sha256`, а также схемы live-лога и результата команды.
+- Для клиентов без миграции на SDK реализовать TQS-совместимый HTTP-адаптер и его OpenAPI для async/sync команд, multipart upload, получения статуса, list/search, delete с tombstone, поиска сервера и обновления воркеров.
+- Расширить paginated `GET /v1/tasks` legacy-фильтром `commandContains` через безопасное поисковое представление команды.
+- Добавить обработчики команд с `cwd`, env allowlist, execution timeout, `stdout/stderr/exit_code`, завершением процессной группы и гарантированной очисткой временных скриптов.
+- Реализовать bounded live-логи с sequence number и `selfUID`, ограничение сохраняемого вывода и независимость финального результата от Centrifugo.
+- Поддержать независимые основную и `<queue>-environment` очереди с собственными consumer/concurrency.
+- Расширить heartbeat `artifact_sha256`; реализовать rollout до подтверждённых version/checksum и разрешённые изменения concurrency/NATS_URL.
+- Реализовать fan-out групповых команд с идемпотентными дочерними задачами и агрегированным результатом.
+- Добавить отдельный scheduler с явной timezone и защитой от дублей при нескольких репликах.
+- Сохранить mapping `app_uid ↔ task_id` на стороне `console-server` и проверить отображение событий в его Centrifugo-каналы.
+- Написать migration guide по очередям `db/k8s/slim/pull/command/autotest`, hostname- и environment-очередям, QAR artifacts и переходу с Asynq `MaxRetry(0)` на retry/DLQ.
+- Покрыть сценарии интеграционными тестами 19–36 и compatibility-тестами legacy JSON.
 
 После каждого этапа Kimi Code должен:
 
@@ -1138,16 +1394,18 @@ go test ./...
 
 - сервер принимает задачу и возвращает `202`;
 - принятая задача не теряется при перезапуске сервера;
-- Rust- и Go-воркеры обрабатывают одну очередь;
+- Rust- и Go-воркеры обрабатывают одну или несколько очередей; профиль по умолчанию — одна очередь на процесс;
 - воркеры не требуют изменения сервера при добавлении нового проекта;
-- конкурентность настраивается отдельно для каждого LXC;
+- конкурентность настраивается отдельно для каждой очереди каждого LXC;
 - блокирующая задача не мешает NATS, heartbeat и отмене;
 - долгая задача не перераспределяется, пока отправляется `Progress`;
 - падение воркера приводит к повторной доставке;
 - отмена соответствует best-effort модели Asynq;
-- результат доступен через HTTP API;
+- результат доступен через REST и gRPC API;
 - постоянно невыполняемые задачи попадают в DLQ;
 - повторные события не портят состояние PostgreSQL;
+- `console-server` и `tqs` создают собственных воркеров через Rust и Go SDK, а producer/inspector работают через gRPC API по модели Asynq;
 - все integration, interoperability и reliability-тесты проходят;
+- TQS-адаптер поддерживает async/sync команды, upload, list/search, delete и worker API; групповые задачи, rollout и scheduler проходят тесты 19–36;
 - staging-тест подтверждает работу с 2000 LXC-воркерами;
 - документация содержит пример создания нового воркера на Rust и Go.
