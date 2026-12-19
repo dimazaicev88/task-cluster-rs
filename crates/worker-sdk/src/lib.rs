@@ -12,6 +12,7 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 
 pub use config::WorkerConfig;
+pub use contracts::protocol;
 
 pub type AnyError = Box<dyn Error + Send + Sync>;
 

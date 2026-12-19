@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "example-echo-v1.schema.json",
+  "title": "example.echo payload v1",
+  "type": "object",
+  "required": ["text"],
+  "properties": {
+    "text": { "type": "string" }
+  },
+  "additionalProperties": false
+}

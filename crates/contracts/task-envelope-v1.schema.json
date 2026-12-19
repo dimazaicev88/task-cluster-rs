@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "task-envelope-v1.schema.json",
+  "title": "TaskEnvelope v1",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "id",
+    "queue",
+    "kind",
+    "created_at",
+    "trace_id",
+    "payload"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": { "type": "string", "format": "uuid" },
+    "queue": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$" },
+    "kind": { "type": "string", "minLength": 1 },
+    "created_at": { "type": "string", "format": "date-time" },
+    "trace_id": { "type": "string", "pattern": "^[0-9a-fA-F]{32}$" },
+    "payload": { "type": "object" }
+  },
+  "additionalProperties": true
+}

@@ -12,7 +12,7 @@ crates/server       HTTP-сервер и фоновые сервисы (бина
 crates/worker-sdk   Rust SDK для воркеров
 go/worker-sdk       Go SDK для воркеров
 examples/rust-worker   пример воркера на Rust SDK
-contracts/          JSON Schema и OpenAPI (Этап 2)
+crates/contracts    Rust-структуры протокола, JSON Schema и OpenAPI
 migrations/         миграции PostgreSQL (Этап 3)
 deploy/             docker-compose, nats, lxc, systemd
 tests/              integration / interoperability / reliability / load

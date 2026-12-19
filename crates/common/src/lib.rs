@@ -1,2 +1,2 @@
-pub mod observability;
 pub mod duration;
+pub mod observability;

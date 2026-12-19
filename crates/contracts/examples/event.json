@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "event_id": "019c3f50-8d5d-7f31-98dc-cd4606b344c8",
+  "task_id": "019c3f4e-8a42-7c20-a812-6a4d6e4e52b4",
+  "event_type": "task.succeeded",
+  "worker_id": "rust-worker-001",
+  "instance_id": "019c3f4e-90a1-7a34-8f4d-bfefc86b6bd1",
+  "attempt": 1,
+  "occurred_at": "2026-12-19T12:00:05Z",
+  "payload": {
+    "result": {
+      "status": "ok"
+    }
+  }
+}

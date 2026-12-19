@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "worker_id": "rust-worker-001",
+  "instance_id": "019c3f4e-90a1-7a34-8f4d-bfefc86b6bd1",
+  "language": "rust",
+  "queue": "default",
+  "capacity": 4,
+  "in_flight": 2,
+  "started_at": "2026-12-19T11:59:00Z",
+  "timestamp": "2026-12-19T12:00:05Z",
+  "version": "0.1.0"
+}

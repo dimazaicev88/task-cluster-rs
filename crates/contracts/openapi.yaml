@@ -1,0 +1,424 @@
+openapi: 3.0.3
+info:
+  title: Task Cluster API
+  version: v1
+  description: HTTP API for submitting tasks and monitoring or updating workers.
+servers:
+  - url: http://localhost:8080
+security:
+  - {}
+  - bearerAuth: []
+tags:
+  - name: tasks
+  - name: workers
+  - name: health
+  - name: metrics
+paths:
+  /v1/tasks:
+    post:
+      tags: [tasks]
+      summary: Create a task
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTaskRequest'
+      responses:
+        '202':
+          description: Task accepted for processing. Reusing an idempotency key returns the existing task.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskAccepted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /v1/tasks/{task_id}:
+    get:
+      tags: [tasks]
+      summary: Get task status and result
+      parameters:
+        - $ref: '#/components/parameters/TaskId'
+      responses:
+        '200':
+          description: Current task state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /v1/tasks/{task_id}/cancel:
+    post:
+      tags: [tasks]
+      summary: Send a best-effort cancellation signal
+      description: A 202 response confirms publication of the signal, not task termination. Pending tasks cannot be cancelled in v1.
+      parameters:
+        - $ref: '#/components/parameters/TaskId'
+      responses:
+        '202':
+          description: Cancellation signal published.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The task is pending or has already reached a terminal state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/workers:
+    get:
+      tags: [workers]
+      summary: List workers and rollout progress
+      responses:
+        '200':
+          description: Workers are online when their last heartbeat is at most 15 seconds old.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/workers/{worker_id}:
+    get:
+      tags: [workers]
+      summary: Get a worker
+      parameters:
+        - $ref: '#/components/parameters/WorkerId'
+      responses:
+        '200':
+          description: Current worker state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Worker'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /v1/workers/update:
+    post:
+      tags: [workers]
+      summary: Update all matching workers
+      description: Publishes a best-effort broadcast command to workers.update. Offline workers do not receive it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkerUpdateRequest'
+      responses:
+        '202':
+          description: Update command published.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/workers/{worker_id}/update:
+    post:
+      tags: [workers]
+      summary: Update one worker
+      description: Publishes a best-effort command to workers.update.<worker_id>.
+      parameters:
+        - $ref: '#/components/parameters/WorkerId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkerUpdateRequest'
+      responses:
+        '202':
+          description: Update command published.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /health/live:
+    get:
+      tags: [health]
+      summary: Liveness probe
+      responses:
+        '200':
+          description: The server process is alive.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+  /health/ready:
+    get:
+      tags: [health]
+      summary: Readiness probe
+      description: Checks PostgreSQL and NATS connectivity.
+      responses:
+        '200':
+          description: PostgreSQL and NATS are available.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+        '503':
+          description: PostgreSQL or NATS is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+  /metrics:
+    get:
+      tags: [metrics]
+      summary: Prometheus metrics
+      responses:
+        '200':
+          description: Metrics in the Prometheus text exposition format.
+          content:
+            text/plain:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema:
+        type: string
+        minLength: 1
+    TaskId:
+      name: task_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    WorkerId:
+      name: worker_id
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+  responses:
+    BadRequest:
+      description: Invalid request.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: Missing or invalid bearer token.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Resource not found.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: Request conflicts with the current resource state or idempotency key.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    CreateTaskRequest:
+      type: object
+      required: [queue, kind, payload]
+      properties:
+        queue:
+          type: string
+          pattern: '^[A-Za-z0-9_-]+$'
+        kind:
+          type: string
+          minLength: 1
+        payload:
+          type: object
+      example:
+        queue: default
+        kind: example.blocking
+        payload:
+          duration_ms: 5000
+    TaskAccepted:
+      type: object
+      required: [task_id, status]
+      properties:
+        task_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending]
+    TaskStatus:
+      type: object
+      required:
+        - task_id
+        - queue
+        - kind
+        - status
+        - attempts
+        - result
+        - last_error
+        - created_at
+        - started_at
+        - finished_at
+        - updated_at
+      properties:
+        task_id:
+          type: string
+          format: uuid
+        queue:
+          type: string
+        kind:
+          type: string
+        status:
+          type: string
+          enum: [pending, running, retry, succeeded, failed, archived]
+        attempts:
+          type: integer
+          minimum: 0
+        worker_id:
+          type: string
+          nullable: true
+        result: {}
+        last_error:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+    Worker:
+      type: object
+      required:
+        - worker_id
+        - instance_id
+        - language
+        - queue
+        - capacity
+        - in_flight
+        - started_at
+        - last_heartbeat_at
+        - version
+        - status
+      properties:
+        worker_id:
+          type: string
+        instance_id:
+          type: string
+          format: uuid
+        language:
+          type: string
+          enum: [rust, go]
+        queue:
+          type: string
+        capacity:
+          type: integer
+          minimum: 1
+        in_flight:
+          type: integer
+          minimum: 0
+        started_at:
+          type: string
+          format: date-time
+        last_heartbeat_at:
+          type: string
+          format: date-time
+        version:
+          type: string
+        status:
+          type: string
+          enum: [online, offline]
+    WorkerList:
+      type: object
+      required: [workers]
+      properties:
+        workers:
+          type: array
+          items:
+            $ref: '#/components/schemas/Worker'
+        rollout:
+          $ref: '#/components/schemas/RolloutProgress'
+    RolloutProgress:
+      type: object
+      required: [target_version, total, updated]
+      properties:
+        target_version:
+          type: string
+        total:
+          type: integer
+          minimum: 0
+        updated:
+          type: integer
+          minimum: 0
+    WorkerUpdateRequest:
+      type: object
+      required: [version, artifact_url, sha256]
+      properties:
+        version:
+          type: string
+          minLength: 1
+        artifact_url:
+          type: string
+          format: uri
+        sha256:
+          type: string
+          pattern: '^[0-9a-fA-F]{64}$'
+        queue:
+          type: string
+          pattern: '^[A-Za-z0-9_-]+$'
+        language:
+          type: string
+          enum: [rust, go]
+    HealthStatus:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, error]
+        postgres:
+          type: string
+          enum: [ok, error]
+        nats:
+          type: string
+          enum: [ok, error]
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string

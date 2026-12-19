@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "019c3f4e-8a42-7c20-a812-6a4d6e4e52b4",
+  "queue": "default",
+  "kind": "example.blocking",
+  "created_at": "2026-12-19T12:00:00Z",
+  "trace_id": "4f2f82c9f07b46d2a8ecbd3e5318d6df",
+  "payload": {
+    "duration_ms": 5000
+  }
+}

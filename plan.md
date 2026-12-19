@@ -118,22 +118,29 @@ task-platform/
 ├── go.work
 ├── README.md
 │
-├── contracts/
-│   ├── openapi.yaml
-│   ├── task-envelope-v1.schema.json
-│   ├── task-event-v1.schema.json
-│   ├── task-result-v1.schema.json
-│   ├── cancel-request-v1.schema.json
-│   ├── worker-heartbeat-v1.schema.json
-│   ├── examples/
-│   │   ├── task.json
-│   │   ├── event.json
-│   │   └── heartbeat.json
-│   └── tasks/
-│       ├── example-echo-v1.schema.json
-│       └── example-blocking-v1.schema.json
-│
 ├── crates/
+│   ├── contracts/
+│   │   ├── Cargo.toml
+│   │   ├── openapi.yaml
+│   │   ├── task-envelope-v1.schema.json
+│   │   ├── task-event-v1.schema.json
+│   │   ├── task-result-v1.schema.json
+│   │   ├── cancel-request-v1.schema.json
+│   │   ├── worker-heartbeat-v1.schema.json
+│   │   ├── worker-update-v1.schema.json
+│   │   ├── examples/
+│   │   │   ├── task.json
+│   │   │   ├── event.json
+│   │   │   └── heartbeat.json
+│   │   ├── tasks/
+│   │   │   ├── example-echo-v1.schema.json
+│   │   │   └── example-blocking-v1.schema.json
+│   │   ├── src/
+│   │   │   ├── lib.rs
+│   │   │   └── protocol.rs
+│   │   └── tests/
+│   │       └── contracts.rs
+│   │
 │   ├── server/
 │   │   ├── Cargo.toml
 │   │   └── src/
@@ -166,7 +173,6 @@ task-platform/
 │       └── src/
 │           ├── lib.rs
 │           ├── config.rs
-│           ├── protocol.rs
 │           ├── consumer.rs
 │           ├── runner.rs
 │           ├── handler.rs

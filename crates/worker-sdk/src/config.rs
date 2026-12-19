@@ -6,7 +6,6 @@ use std::env;
 /// Конфигурация воркера (plan.md, раздел 14).
 #[derive(Envconfig, Debug, Clone)]
 pub struct WorkerConfig {
-
     #[envconfig(from = "NATS_URL")]
     pub nats_url: String,
 
@@ -39,7 +38,6 @@ pub struct WorkerConfig {
 }
 
 impl WorkerConfig {
-
     pub fn load() -> Result<Self, String> {
         let dir = env::current_dir().expect("can't get current dir");
         let env_file = dir.join(".env");

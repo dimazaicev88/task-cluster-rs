@@ -1,35 +1,10 @@
 use crate::AnyError;
 use async_nats::jetstream::{AckKind, message::Message as JsMessage};
-use serde::Deserialize;
+use contracts::protocol::TaskEnvelope;
 use std::time::Duration;
 
-/// Конверт задачи (plan.md, раздел 5.1).
-/// Неизвестные поля игнорируются для обратной совместимости.
-#[derive(Debug, Deserialize)]
-pub struct Task {
-
-    #[serde(default)]
-    pub schema_version: u32,
-
-    pub id: String,
-
-    #[serde(default)]
-    pub queue: String,
-
-    pub kind: String,
-
-    #[serde(default)]
-    pub created_at: String,
-
-    #[serde(default)]
-    pub trace_id: String,
-
-    #[serde(default)]
-    pub payload: serde_json::Value,
-}
-
 pub async fn process_message(message: JsMessage, ack_wait: Duration) -> Result<(), AnyError> {
-    let task: Task = match serde_json::from_slice(&message.payload) {
+    let task: TaskEnvelope = match serde_json::from_slice(&message.payload) {
         Ok(task) => task,
         Err(error) => {
             tracing::error!(error = %error, "invalid task");
@@ -77,7 +52,7 @@ pub async fn process_message(message: JsMessage, ack_wait: Duration) -> Result<(
 }
 
 /// Пример обработчика. Реестр обработчиков и `spawn_blocking` — roadmap, Этап 5.
-async fn execute(task: &Task) -> Result<(), AnyError> {
+async fn execute(task: &TaskEnvelope) -> Result<(), AnyError> {
     match task.kind.as_str() {
         "example.blocking" => {
             let duration_ms = task

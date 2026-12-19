@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/common",
+    "crates/contracts",
     "crates/server",
     "crates/worker-sdk",
     "examples/rust-worker"
@@ -12,6 +13,7 @@ async-nats = { version = "0.53.0", features = ["jetstream"] }
 envconfig = "0.11.1"
 envro = "0.13.0"
 futures-util = "0.3.34"
+jsonschema = { version = "0.66.1", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 time = { version = "0.3", features = ["formatting"] }
@@ -21,3 +23,4 @@ tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
 uuid = { version = "1", features = ["v7"] }
 worker-sdk = { path = "crates/worker-sdk" }
 common = { path = "crates/common" }
+contracts = { path = "crates/contracts" }

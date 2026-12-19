@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "task-result-v1.schema.json",
+  "title": "TaskResult v1",
+  "description": "Payload of a task.succeeded event.",
+  "type": "object",
+  "required": ["result"],
+  "properties": {
+    "result": true
+  },
+  "additionalProperties": true
+}

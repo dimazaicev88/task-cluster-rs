@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "worker-heartbeat-v1.schema.json",
+  "title": "WorkerHeartbeat v1",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "worker_id",
+    "instance_id",
+    "language",
+    "queue",
+    "capacity",
+    "in_flight",
+    "started_at",
+    "timestamp",
+    "version"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "worker_id": { "type": "string", "minLength": 1 },
+    "instance_id": { "type": "string", "format": "uuid" },
+    "language": { "type": "string", "enum": ["rust", "go"] },
+    "queue": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$" },
+    "capacity": { "type": "integer", "minimum": 1 },
+    "in_flight": { "type": "integer", "minimum": 0 },
+    "started_at": { "type": "string", "format": "date-time" },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "version": { "type": "string", "minLength": 1 }
+  },
+  "additionalProperties": true
+}

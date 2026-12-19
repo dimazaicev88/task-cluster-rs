@@ -20,7 +20,7 @@
 
 - [x] Преобразовать репозиторий в Cargo workspace: `crates/server`, `crates/worker-sdk` (+ `examples/rust-worker` третьим членом workspace)
 - [x] Инициализировать Go workspace: `go.work`, `go/worker-sdk/go.mod`
-- [x] Создать структуру каталогов из раздела 4 plan.md: `contracts/`, `migrations/`, `deploy/`, `tests/`, `examples/`
+- [x] Создать структуру каталогов из раздела 4 plan.md: `crates/contracts/`, `migrations/`, `deploy/`, `tests/`, `examples/`
 - [x] Docker Compose (`deploy/docker-compose.yaml`): NATS, PostgreSQL, server, example workers. Написан, но не запускался: на машине нет docker. Сервис `go-worker` добавляется в Этапе 6
 - [x] Конфигурация сервера и воркера с валидацией при старте (раздел 14 plan.md)
 - [x] Structured logging: `tracing`, JSON-формат, поля из раздела 15 plan.md, без чувствительных payload
@@ -41,14 +41,14 @@ gofmt -l go/
 
 ## Этап 2. Контракты
 
-- [ ] JSON Schema: `task-envelope-v1`, `task-event-v1`, `task-result-v1`, `cancel-request-v1`, `worker-heartbeat-v1`
-- [ ] Примеры `contracts/examples/` (task, event, heartbeat) и схемы payload `contracts/tasks/` (example-echo, example-blocking)
-- [ ] OpenAPI `contracts/openapi.yaml` для всех endpoint'ов раздела 8 plan.md
-- [ ] Rust-структуры протокола (serde, неизвестные поля игнорируются)
+- [x] JSON Schema: `task-envelope-v1`, `task-event-v1`, `task-result-v1`, `cancel-request-v1`, `worker-heartbeat-v1`
+- [x] Примеры `crates/contracts/examples/` (task, event, heartbeat) и схемы payload `crates/contracts/tasks/` (example-echo, example-blocking)
+- [x] OpenAPI `crates/contracts/openapi.yaml` для всех endpoint'ов раздела 8 plan.md
+- [x] Rust-структуры протокола (serde, неизвестные поля игнорируются)
 - [ ] Go-структуры протокола
-- [ ] Cross-language golden tests: Rust↔Go сериализация, общие golden JSON files
-- [ ] Тест совместимости: неизвестные необязательные поля не ломают старые версии
-- [ ] Контракт обновления воркеров: `worker-update-v1.schema.json` (`version`, `artifact_url`, `sha256`, фильтры `queue`/`language`), поле `version` в схеме heartbeat, endpoint'ы обновления в OpenAPI
+- [ ] Cross-language golden tests: Rust↔Go сериализация, общие golden JSON files (Rust golden tests добавлены, Go-часть отложена)
+- [x] Тест совместимости: неизвестные необязательные поля не ломают старые версии
+- [x] Контракт обновления воркеров: `worker-update-v1.schema.json` (`version`, `artifact_url`, `sha256`, фильтры `queue`/`language`), поле `version` в схеме heartbeat, endpoint'ы обновления в OpenAPI
 
 Проверка: контрактные тесты из раздела 16 plan.md зелёные.
 

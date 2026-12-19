@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "example-blocking-v1.schema.json",
+  "title": "example.blocking payload v1",
+  "type": "object",
+  "required": ["duration_ms"],
+  "properties": {
+    "duration_ms": { "type": "integer", "minimum": 0 }
+  },
+  "additionalProperties": false
+}
