@@ -16,6 +16,7 @@ use std::path::Path;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkerConfig {
+
     /// Адрес NATS, например `nats://nats:4222`.
     pub nats_url: String,
 

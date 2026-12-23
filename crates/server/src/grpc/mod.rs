@@ -31,6 +31,7 @@ pub async fn serve(state: AppState, address: SocketAddr) -> Result<(), AppError>
         .http2_keepalive_interval(Some(Duration::from_secs(30)))
         .http2_keepalive_timeout(Some(Duration::from_secs(10)))
         .tcp_keepalive(Some(Duration::from_secs(60)));
+
     match (&state.config.grpc_tls_cert, &state.config.grpc_tls_key) {
         (cert, key) if !cert.is_empty() && !key.is_empty() => {
             let identity = Identity::from_pem(

@@ -9,18 +9,25 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// а воркер получает для выполнения.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TaskEnvelope {
+
     /// Версия схемы сообщения (см. [`SCHEMA_VERSION`]).
     pub schema_version: u32,
+
     /// Уникальный идентификатор задачи.
     pub id: String,
+
     /// Имя очереди, в которую попала задача.
     pub queue: String,
+
     /// Тип задачи — определяет, какой обработчик её исполнит.
     pub kind: String,
+
     /// Время создания задачи (RFC 3339).
     pub created_at: String,
+
     /// Идентификатор трассировки для сквозной наблюдаемости.
     pub trace_id: String,
+
     /// Произвольные входные данные задачи.
     pub payload: Value,
 }
@@ -61,6 +68,7 @@ pub struct TaskEvent {
 /// Тип события жизненного цикла задачи.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TaskEventType {
+
     /// Воркер приступил к выполнению задачи.
     #[serde(rename = "task.started")]
     Started,
@@ -96,10 +104,13 @@ pub struct TaskResult {
 /// Запрос на отмену выполняющейся задачи, рассылаемый воркерам.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CancelRequest {
+
     /// Версия схемы сообщения (см. [`SCHEMA_VERSION`]).
     pub schema_version: u32,
+
     /// Идентификатор отменяемой задачи.
     pub task_id: String,
+
     /// Время запроса отмены (RFC 3339).
     pub requested_at: String,
 }
@@ -153,12 +164,16 @@ pub enum WorkerLanguage {
 /// новую версию артефакта.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorkerUpdate {
+
     /// Версия схемы сообщения (см. [`SCHEMA_VERSION`]).
     pub schema_version: u32,
+
     /// Версия, до которой нужно обновиться.
     pub version: String,
+
     /// URL, по которому доступен новый артефакт.
     pub artifact_url: String,
+
     /// SHA-256 контрольная сумма артефакта для проверки целостности.
     pub sha256: String,
 
