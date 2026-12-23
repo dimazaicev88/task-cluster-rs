@@ -10,22 +10,30 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::Value;
 
+/// Тело запроса на создание задачи (POST /v1/tasks).
 #[derive(Debug, Deserialize)]
 pub struct CreateTaskRequest {
+    /// Очередь, в которую ставится задача.
     pub queue: String,
+    /// Тип задачи — определяет обработчик на стороне воркера.
     pub kind: String,
+    /// Входные данные задачи.
     pub payload: Value,
 }
 
+/// Параметры фильтрации и пагинации списка задач (GET /v1/tasks).
 #[derive(Debug, Default, Deserialize)]
 pub struct ListTasksQuery {
     pub queue: Option<String>,
     pub status: Option<String>,
     pub kind: Option<String>,
+    /// Курсор для постраничной выборки.
     pub cursor: Option<String>,
+    /// Максимальное число задач в ответе (по умолчанию 50).
     pub limit: Option<u32>,
 }
 
+/// Роутер эндпоинтов задач: создание, список, получение и отмена.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/v1/tasks", post(create).get(list))
@@ -33,6 +41,8 @@ pub fn router() -> Router<AppState> {
         .route("/v1/tasks/{task_id}/cancel", post(cancel))
 }
 
+/// POST /v1/tasks — ставит задачу в очередь.
+/// Поддерживает заголовок `Idempotency-Key` для защиты от дублей.
 async fn create(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -56,6 +66,7 @@ async fn create(
     .map_err(error_response)
 }
 
+/// GET /v1/tasks/{task_id} — возвращает состояние одной задачи.
 async fn get_task(
     State(state): State<AppState>,
     Path(task_id): Path<String>,
@@ -66,6 +77,8 @@ async fn get_task(
         .map_err(error_response)
 }
 
+/// GET /v1/tasks — возвращает список задач с фильтрацией
+/// по очереди, статусу и типу, с курсорной пагинацией.
 async fn list(
     State(state): State<AppState>,
     Query(query): Query<ListTasksQuery>,
@@ -91,6 +104,7 @@ async fn list(
     .map_err(error_response)
 }
 
+/// POST /v1/tasks/{task_id}/cancel — запрашивает отмену задачи.
 async fn cancel(
     State(state): State<AppState>,
     Path(task_id): Path<String>,

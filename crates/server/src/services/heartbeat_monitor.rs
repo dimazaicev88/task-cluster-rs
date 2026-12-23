@@ -8,6 +8,8 @@ use std::sync::Arc;
 use time::OffsetDateTime;
 use tokio::sync::RwLock;
 
+/// In-memory реестр воркеров, построенный на их heartbeat'ах,
+/// плюс состояние текущего rollout'а обновлений.
 #[derive(Clone, Default)]
 pub struct WorkerRegistry {
     workers: Arc<RwLock<HashMap<String, WorkerHeartbeat>>>,
@@ -15,6 +17,7 @@ pub struct WorkerRegistry {
 }
 
 impl WorkerRegistry {
+    /// Сохраняет свежий heartbeat воркера (перезаписывает предыдущий).
     pub async fn record(&self, heartbeat: WorkerHeartbeat) {
         self.workers
             .write()
@@ -22,10 +25,13 @@ impl WorkerRegistry {
             .insert(heartbeat.worker_id.clone(), heartbeat);
     }
 
+    /// Возвращает статус воркера по идентификатору.
     pub async fn get(&self, worker_id: &str) -> Option<WorkerStatus> {
         self.workers.read().await.get(worker_id).map(worker_status)
     }
 
+    /// Возвращает статусы всех известных воркеров, отсортированные
+    /// по `worker_id`.
     pub async fn list(&self) -> Vec<WorkerStatus> {
         let mut workers = self
             .workers
@@ -38,10 +44,13 @@ impl WorkerRegistry {
         workers
     }
 
+    /// Фиксирует начало rollout'а обновления на целевую версию.
     pub async fn set_rollout(&self, update: WorkerUpdateRequest) {
         *self.rollout.write().await = Some(update);
     }
 
+    /// Считает прогресс rollout'а: сколько воркеров, подходящих под
+    /// фильтры, уже перешли на целевую версию.
     pub async fn rollout(&self) -> Option<RolloutProgress> {
         let rollout = self.rollout.read().await.clone()?;
         let workers = self.list().await;
@@ -66,6 +75,7 @@ impl WorkerRegistry {
         })
     }
 
+    /// Возвращает суммарные (in_flight, capacity) по всем онлайн-воркерам.
     pub async fn totals(&self) -> (usize, usize) {
         self.list()
             .await
@@ -76,6 +86,8 @@ impl WorkerRegistry {
     }
 }
 
+/// Цикл мониторинга: подписывается на `workers.heartbeat.*` в NATS
+/// и обновляет реестр воркеров по каждому heartbeat'у.
 pub async fn run(client: Client, registry: WorkerRegistry, metrics: Arc<Metrics>) -> AppResult<()> {
     let mut heartbeats = client.subscribe("workers.heartbeat.*").await?;
     while let Some(message) = heartbeats.next().await {
@@ -92,6 +104,8 @@ pub async fn run(client: Client, registry: WorkerRegistry, metrics: Arc<Metrics>
     Ok(())
 }
 
+/// Строит статус воркера из его последнего heartbeat'а,
+/// вычисляя онлайн/оффлайн по свежести метки времени.
 fn worker_status(heartbeat: &WorkerHeartbeat) -> WorkerStatus {
     WorkerStatus {
         worker_id: heartbeat.worker_id.clone(),
@@ -115,6 +129,8 @@ fn worker_status(heartbeat: &WorkerHeartbeat) -> WorkerStatus {
     }
 }
 
+/// Воркер считается онлайн, если его последний heartbeat
+/// пришёл не более 15 секунд назад.
 fn heartbeat_is_online(heartbeat: &WorkerHeartbeat) -> bool {
     let Ok(timestamp) = OffsetDateTime::parse(
         &heartbeat.timestamp,

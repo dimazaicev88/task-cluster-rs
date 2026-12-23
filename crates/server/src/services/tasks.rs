@@ -8,21 +8,30 @@ use contracts::protocol::{CancelRequest, SCHEMA_VERSION};
 
 use uuid::Uuid;
 
+/// Ставит задачу в очередь: пишет в БД и outbox, затем обновляет метрику.
 pub async fn enqueue(state: &AppState, submission: TaskSubmission) -> AppResult<TaskAccepted> {
     let accepted = tasks::create_task(&state.pool, submission).await?;
     state.metrics.increment(Metric::TasksReceived);
     Ok(accepted)
 }
 
+/// Возвращает статус задачи по строковому идентификатору.
 pub async fn get(state: &AppState, task_id: &str) -> AppResult<TaskStatus> {
     let task_id = parse_task_id(task_id)?;
     tasks::get_task(&state.pool, task_id).await
 }
 
+/// Возвращает страницу задач по фильтру.
 pub async fn list(state: &AppState, filter: TaskFilter) -> AppResult<TaskPage> {
     tasks::list_tasks(&state.pool, filter).await
 }
 
+/// Запрашивает отмену выполняющейся задачи: публикует `CancelRequest`
+/// в NATS-субжект `tasks.cancel`, который слушают воркеры.
+///
+/// Отмена возможна только для активных задач: терминальные, ещё
+/// не взятые в работу (`pending`) и находящиеся в `retry` отклоняются
+/// ошибкой `Conflict`.
 pub async fn cancel(state: &AppState, task_id: &str) -> AppResult<TaskAccepted> {
     let task = get(state, task_id).await?;
     if task.status.is_terminal() {
@@ -54,6 +63,7 @@ pub async fn cancel(state: &AppState, task_id: &str) -> AppResult<TaskAccepted> 
     })
 }
 
+/// Парсит строковый идентификатор задачи в UUID.
 pub fn parse_task_id(task_id: &str) -> AppResult<Uuid> {
     Uuid::parse_str(task_id).map_err(|_| AppError::Invalid("invalid task id".into()))
 }

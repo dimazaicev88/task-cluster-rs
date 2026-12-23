@@ -13,6 +13,10 @@ const EVENTS_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const DLQ_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 type AnyError = Box<dyn Error + Send + Sync>;
 
+/// Подключается к NATS и создаёт (идемпотентно) все необходимые
+/// ресурсы JetStream: стримы `JOBS`, `TASK_EVENTS`, `JOBS_DLQ`,
+/// консьюмеры воркеров для каждой очереди из конфига и консьюмер
+/// проектора событий.
 pub async fn connect_and_provision(config: &ServerConfig) -> Result<Context, AnyError> {
     let queues = config.validate_for_provision()?;
     let client = async_nats::connect(&config.nats_url).await?;
@@ -57,6 +61,9 @@ pub async fn connect_and_provision(config: &ServerConfig) -> Result<Context, Any
     Ok(js)
 }
 
+/// Конфигурация стрима `JOBS` — очередь задач с политикой WorkQueue
+/// (сообщение удаляется после подтверждения обработки) и окном
+/// дедупликации 120 с по `Nats-Msg-Id`.
 fn jobs_stream_config(replicas: usize, max_bytes: i64) -> StreamConfig {
     StreamConfig {
         name: "JOBS".into(),
@@ -71,6 +78,8 @@ fn jobs_stream_config(replicas: usize, max_bytes: i64) -> StreamConfig {
     }
 }
 
+/// Конфигурация стрима с лимитным хранением (по возрасту сообщений) —
+/// используется для `TASK_EVENTS` и `JOBS_DLQ`.
 fn limits_stream_config(
     name: &str,
     subject: &str,
@@ -88,10 +97,13 @@ fn limits_stream_config(
     }
 }
 
+/// Имя durable-консьюмера воркеров для очереди (например, `WORKERS_DEFAULT`).
 fn worker_consumer_name(queue: &str) -> String {
     format!("WORKERS_{}", queue.to_uppercase())
 }
 
+/// Конфигурация pull-консьюмера воркеров: явное подтверждение,
+/// до 5 попыток доставки, лимиты по ёмкости очереди.
 fn worker_consumer_config(queue: &QueueConfig) -> Result<pull::Config, String> {
     let limit = queue.consumer_limit()?;
     Ok(pull::Config {
@@ -106,6 +118,9 @@ fn worker_consumer_config(queue: &QueueConfig) -> Result<pull::Config, String> {
     })
 }
 
+/// Конфигурация durable-консьюмера проектора событий:
+/// безлимитные повторные доставки (`max_deliver = -1`), чтобы
+/// события не терялись при временных ошибках БД.
 pub fn event_projector_consumer_config() -> pull::Config {
     pull::Config {
         durable_name: Some("SERVER_EVENT_PROJECTOR".into()),

@@ -4,6 +4,8 @@ use sqlx::{FromRow, PgConnection};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+/// Запись из таблицы `outbox` — событие, ожидающее публикации в NATS
+/// (паттерн transactional outbox).
 #[derive(Debug, FromRow)]
 pub struct OutboxRecord {
     pub id: Uuid,
@@ -17,6 +19,9 @@ pub struct OutboxRecord {
     pub last_error: Option<String>,
 }
 
+/// Берёт следующее неопубликованное событие с блокировкой строки
+/// (`FOR UPDATE SKIP LOCKED`), чтобы параллельные публикаторы
+/// не захватывали одну и ту же запись.
 pub async fn lock_next(connection: &mut PgConnection) -> AppResult<Option<OutboxRecord>> {
     Ok(sqlx::query_as::<_, OutboxRecord>(
         "SELECT * FROM outbox
@@ -29,6 +34,7 @@ pub async fn lock_next(connection: &mut PgConnection) -> AppResult<Option<Outbox
     .await?)
 }
 
+/// Помечает событие опубликованным и сбрасывает последнюю ошибку.
 pub async fn mark_published(connection: &mut PgConnection, id: Uuid) -> AppResult<()> {
     sqlx::query("UPDATE outbox SET published_at = now(), last_error = NULL WHERE id = $1")
         .bind(id)
@@ -37,6 +43,8 @@ pub async fn mark_published(connection: &mut PgConnection, id: Uuid) -> AppResul
     Ok(())
 }
 
+/// Фиксирует неудачную попытку публикации: инкрементирует счётчик
+/// попыток и сохраняет текст ошибки.
 pub async fn mark_failed(connection: &mut PgConnection, id: Uuid, error: &str) -> AppResult<()> {
     sqlx::query(
         "UPDATE outbox
@@ -50,6 +58,8 @@ pub async fn mark_failed(connection: &mut PgConnection, id: Uuid, error: &str) -
     Ok(())
 }
 
+/// Вычисляет задержку перед повторной публикацией: экспоненциальный
+/// backoff (100 мс × 2^n, не более 5 с) плюс случайный jitter до 200 мс.
 pub fn retry_delay(attempts: i32) -> std::time::Duration {
     let exponent = attempts.clamp(0, 6) as u32;
     let base = 100_u64.saturating_mul(1_u64 << exponent);

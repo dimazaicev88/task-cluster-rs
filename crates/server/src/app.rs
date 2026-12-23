@@ -11,15 +11,23 @@ use async_nats::jetstream;
 use std::sync::Arc;
 use tokio::task::JoinSet;
 
+/// Точка входа приложения: поднимает подключения к PostgreSQL, NATS
+/// и Centrifugo, запускает фоновые сервисы (outbox-публикатор,
+/// проектор событий, монитор heartbeat'ов, DLQ-менеджер) и оба API
+/// (HTTP и gRPC). Завершается по сигналу остановки или при падении
+/// любого из сервисов.
 pub async fn run(config: &ServerConfig) -> AppResult<()> {
     config.validate_for_run().map_err(AppError::Invalid)?;
+
     let pool = db::connect(&config.database_url).await?;
     let nats = async_nats::connect(&config.nats_url)
         .await
         .map_err(|error| AppError::Internal(error.to_string()))?;
     let jet_stream = jetstream::new(nats.clone());
+
     let centrifugo =
         CentrifugoPublisher::connect(&config.centrifugo_url, &config.centrifugo_api_token).await?;
+
     let state = AppState {
         pool,
         nats,

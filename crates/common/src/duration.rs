@@ -8,6 +8,10 @@ pub struct EnvDuration(pub Duration);
 impl FromStr for EnvDuration {
     type Err = String;
 
+    /// Парсит строку вида `60s` или `60` в длительность в секундах.
+    ///
+    /// Возвращает ошибку с текстом исходного значения, если строка не
+    /// является неотрицательным целым числом секунд.
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         let seconds = value
             .trim_end_matches('s')

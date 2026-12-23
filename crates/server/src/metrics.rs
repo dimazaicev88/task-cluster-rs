@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// Идентификатор счётчика метрик сервера.
 #[derive(Clone, Copy)]
 pub enum Metric {
     TasksReceived,
@@ -17,6 +18,7 @@ pub enum Metric {
     DlqEvents,
 }
 
+/// Набор атомарных счётчиков метрик, экспортируемых в формате Prometheus.
 pub struct Metrics {
     tasks_received_total: AtomicU64,
     tasks_published_total: AtomicU64,
@@ -40,6 +42,7 @@ impl Default for Metrics {
 }
 
 impl Metrics {
+    /// Создаёт набор счётчиков с нулевыми значениями.
     pub fn new() -> Self {
         Self {
             tasks_received_total: AtomicU64::new(0),
@@ -58,6 +61,7 @@ impl Metrics {
         }
     }
 
+    /// Увеличивает выбранный счётчик на единицу.
     pub fn increment(&self, metric: Metric) {
         let counter = match metric {
             Metric::TasksReceived => &self.tasks_received_total,
@@ -77,11 +81,14 @@ impl Metrics {
         counter.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// Добавляет секунды к суммарной длительности выполнения задач.
     pub fn add_duration(&self, seconds: u64) {
         self.task_duration_seconds
             .fetch_add(seconds, Ordering::Relaxed);
     }
 
+    /// Рендерит все счётчики и переданные gauge-значения
+    /// в текстовом exposition-формате Prometheus.
     pub fn render(
         &self,
         outbox_pending: i64,

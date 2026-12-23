@@ -2,6 +2,9 @@ use common::observability;
 use server::{app, config, nats};
 use std::error::Error;
 
+/// Точка входа бинарника сервера. Команды:
+/// `provision` — создаёт стримы и консьюмеры в NATS,
+/// `run` (по умолчанию) — запускает сервер.
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let command = std::env::args().nth(1).unwrap_or_else(|| "run".into());

@@ -9,11 +9,16 @@ use uuid::Uuid;
 
 pub type AppResult<T> = Result<T, AppError>;
 
+/// Доменная ошибка приложения; вариант определяет HTTP/gRPC-статус ответа.
 #[derive(Debug)]
 pub enum AppError {
+    /// Невалидный запрос клиента (400 / invalid_argument).
     Invalid(String),
+    /// Ресурс не найден (404 / not_found).
     NotFound(String),
+    /// Конфликт состояния (409 / failed_precondition).
     Conflict(String),
+    /// Внутренняя ошибка (500 / unavailable).
     Internal(String),
 }
 
@@ -69,6 +74,7 @@ impl From<Box<dyn std::error::Error + Send + Sync>> for AppError {
     }
 }
 
+/// Состояние жизненного цикла задачи.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TaskState {
@@ -81,6 +87,7 @@ pub enum TaskState {
 }
 
 impl TaskState {
+    /// Строковое представление для записи в БД.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Pending => "pending",
@@ -92,6 +99,7 @@ impl TaskState {
         }
     }
 
+    /// Парсит строковый статус из БД/запроса.
     pub fn parse(value: &str) -> AppResult<Self> {
         match value {
             "pending" => Ok(Self::Pending),
@@ -104,10 +112,12 @@ impl TaskState {
         }
     }
 
+    /// Терминальный ли статус: после него задача уже не меняет состояние.
     pub fn is_terminal(self) -> bool {
         matches!(self, Self::Succeeded | Self::Failed | Self::Archived)
     }
 
+    /// Конвертирует в gRPC-представление статуса.
     pub fn to_grpc(self) -> GrpcTaskState {
         match self {
             Self::Pending => GrpcTaskState::Pending,
@@ -119,6 +129,8 @@ impl TaskState {
         }
     }
 
+    /// Конвертирует числовой gRPC-код статуса; `Unspecified` и
+    /// неизвестные значения дают ошибку `Invalid`.
     pub fn from_grpc(value: i32) -> AppResult<Self> {
         match GrpcTaskState::try_from(value).unwrap_or(GrpcTaskState::Unspecified) {
             GrpcTaskState::Pending => Ok(Self::Pending),
@@ -132,6 +144,7 @@ impl TaskState {
     }
 }
 
+/// Входные данные для постановки задачи в очередь.
 #[derive(Debug, Clone, Serialize)]
 pub struct TaskSubmission {
     pub queue: String,
@@ -140,12 +153,14 @@ pub struct TaskSubmission {
     pub idempotency_key: Option<String>,
 }
 
+/// Подтверждение приёма задачи (или запроса на отмену).
 #[derive(Debug, Clone, Serialize)]
 pub struct TaskAccepted {
     pub task_id: String,
     pub status: TaskState,
 }
 
+/// Полный статус задачи для отдачи клиентам API.
 #[derive(Debug, Clone, Serialize)]
 pub struct TaskStatus {
     pub task_id: String,
@@ -162,6 +177,7 @@ pub struct TaskStatus {
     pub updated_at: String,
 }
 
+/// Строка таблицы `tasks` в том виде, как она хранится в PostgreSQL.
 #[derive(Debug, FromRow)]
 pub struct TaskRecord {
     pub id: Uuid,
@@ -182,6 +198,8 @@ pub struct TaskRecord {
 }
 
 impl TaskRecord {
+    /// Конвертирует запись БД в публичный статус задачи,
+    /// форматируя временные метки в RFC 3339.
     pub fn into_status(self) -> AppResult<TaskStatus> {
         Ok(TaskStatus {
             task_id: self.id.to_string(),
@@ -200,6 +218,7 @@ impl TaskRecord {
     }
 }
 
+/// Фильтр выборки задач с курсорной пагинацией.
 #[derive(Debug, Default)]
 pub struct TaskFilter {
     pub queue: Option<String>,
@@ -209,12 +228,14 @@ pub struct TaskFilter {
     pub limit: u32,
 }
 
+/// Страница задач с курсором следующей страницы.
 #[derive(Debug, Serialize)]
 pub struct TaskPage {
     pub tasks: Vec<TaskStatus>,
     pub next_cursor: Option<String>,
 }
 
+/// Статус воркера по данным его последнего heartbeat'а.
 #[derive(Debug, Clone, Serialize)]
 pub struct WorkerStatus {
     pub worker_id: String,
@@ -230,6 +251,7 @@ pub struct WorkerStatus {
     pub artifact_sha256: Option<String>,
 }
 
+/// Доступность воркера по свежести его heartbeat'а.
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WorkerState {
@@ -238,6 +260,7 @@ pub enum WorkerState {
 }
 
 impl WorkerState {
+    /// Конвертирует в gRPC-представление состояния.
     pub fn to_grpc(self) -> GrpcWorkerState {
         match self {
             Self::Online => GrpcWorkerState::Online,
@@ -246,6 +269,7 @@ impl WorkerState {
     }
 }
 
+/// Прогресс rollout'а обновления воркеров до целевой версии.
 #[derive(Debug, Clone, Serialize)]
 pub struct RolloutProgress {
     pub target_version: String,
@@ -253,12 +277,14 @@ pub struct RolloutProgress {
     pub updated: u32,
 }
 
+/// Список воркеров вместе с прогрессом текущего rollout'а.
 #[derive(Debug, Clone, Serialize)]
 pub struct WorkerList {
     pub workers: Vec<WorkerStatus>,
     pub rollout: Option<RolloutProgress>,
 }
 
+/// Параметры команды обновления воркеров.
 #[derive(Debug, Clone)]
 pub struct WorkerUpdateRequest {
     pub worker_id: Option<String>,
@@ -269,6 +295,7 @@ pub struct WorkerUpdateRequest {
     pub language: Option<String>,
 }
 
+/// Результат рассылки команды обновления одному воркеру.
 #[derive(Debug, Clone, Serialize)]
 pub struct WorkerUpdateResult {
     pub worker_id: String,
@@ -276,16 +303,20 @@ pub struct WorkerUpdateResult {
     pub error: Option<String>,
 }
 
+/// Форматирует опциональную метку времени в RFC 3339.
 pub fn format_optional_time(value: Option<OffsetDateTime>) -> AppResult<Option<String>> {
     value
         .map(|timestamp| timestamp.format(&Rfc3339).map_err(AppError::from))
         .transpose()
 }
 
+/// Текущее время в UTC в формате RFC 3339.
 pub fn now_rfc3339() -> AppResult<String> {
     Ok(OffsetDateTime::now_utc().format(&Rfc3339)?)
 }
 
+/// Проверяет, что имя очереди — один валидный токен NATS-субжекта
+/// (латиница, цифры, `-` и `_`).
 pub fn is_valid_queue(queue: &str) -> bool {
     !queue.is_empty()
         && queue
@@ -293,6 +324,8 @@ pub fn is_valid_queue(queue: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
 }
 
+/// Валидирует заявку на постановку задачи: имя очереди, непустой тип,
+/// payload — JSON-объект, непустой ключ идемпотентности.
 pub fn validate_submission(submission: &TaskSubmission) -> AppResult<()> {
     if !is_valid_queue(&submission.queue) {
         return Err(AppError::Invalid(

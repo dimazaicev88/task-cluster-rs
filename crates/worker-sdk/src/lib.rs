@@ -19,6 +19,11 @@ pub type AnyError = Box<dyn Error + Send + Sync>;
 const MAX_DELIVER: i64 = 5;
 
 /// Pull-цикл воркера.
+///
+/// Подключается к NATS JetStream, запускает фоновую отправку
+/// heartbeat'ов и в цикле забирает задачи из очереди. Параллелизм
+/// ограничен семафором: новое сообщение не запрашивается, пока
+/// все локальные слоты заняты.
 pub async fn run(config: WorkerConfig) -> Result<(), AnyError> {
     config.validate().map_err(AnyError::from)?;
 

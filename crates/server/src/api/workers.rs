@@ -8,6 +8,8 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 
+/// Тело запроса на обновление воркера(ов): новая версия, артефакт
+/// и необязательные фильтры по очереди и языку.
 #[derive(Debug, Deserialize)]
 pub struct UpdateWorkerRequest {
     pub version: String,
@@ -17,6 +19,7 @@ pub struct UpdateWorkerRequest {
     pub language: Option<String>,
 }
 
+/// Роутер эндпоинтов воркеров: список, получение и команды обновления.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/v1/workers", get(list))
@@ -25,6 +28,7 @@ pub fn router() -> Router<AppState> {
         .route("/v1/workers/{worker_id}/update", post(update_one))
 }
 
+/// GET /v1/workers — список известных воркеров.
 async fn list(State(state): State<AppState>) -> Result<impl IntoResponse, impl IntoResponse> {
     workers::list(&state)
         .await
@@ -32,6 +36,7 @@ async fn list(State(state): State<AppState>) -> Result<impl IntoResponse, impl I
         .map_err(error_response)
 }
 
+/// GET /v1/workers/{worker_id} — информация об одном воркере.
 async fn get_worker(
     State(state): State<AppState>,
     Path(worker_id): Path<String>,
@@ -42,6 +47,8 @@ async fn get_worker(
         .map_err(error_response)
 }
 
+/// POST /v1/workers/update — рассылает команду обновления всем воркерам
+/// (опционально отфильтрованным по очереди и языку).
 async fn update_all(
     State(state): State<AppState>,
     Json(request): Json<UpdateWorkerRequest>,
@@ -62,6 +69,7 @@ async fn update_all(
     .map_err(error_response)
 }
 
+/// POST /v1/workers/{worker_id}/update — обновление конкретного воркера.
 async fn update_one(
     State(state): State<AppState>,
     Path(worker_id): Path<String>,

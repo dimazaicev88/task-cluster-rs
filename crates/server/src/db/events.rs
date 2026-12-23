@@ -5,13 +5,19 @@ use sqlx::{FromRow, PgPool};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+/// Результат проекции события на состояние задачи.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProjectOutcome {
+    /// Событие применено, состояние задачи обновлено.
     Applied,
+    /// Такое событие уже обрабатывалось (идемпотентность по event_id).
     Duplicate,
+    /// Событие устарело (старая попытка или терминальный статус) —
+    /// записано только в аудит-лог.
     Ignored,
 }
 
+/// Запись из таблицы `task_events` (аудит-лог событий задач).
 #[derive(Debug, FromRow)]
 pub struct EventRecord {
     pub event_id: Uuid,
@@ -26,6 +32,7 @@ pub struct EventRecord {
 }
 
 impl EventRecord {
+    /// Конвертирует запись аудит-лога в gRPC-представление события.
     pub fn into_grpc(self) -> GrpcTaskEvent {
         GrpcTaskEvent {
             schema_version: 1,
@@ -47,6 +54,13 @@ impl EventRecord {
     }
 }
 
+/// Проецирует событие от воркера на состояние задачи и пишет его
+/// в аудит-лог — атомарно, в одной транзакции.
+///
+/// Идемпотентна по `event_id`: повтор события возвращает
+/// [`ProjectOutcome::Duplicate`]. Устаревшие события (меньшая попытка
+/// или терминальный статус задачи) не меняют состояние и помечаются
+/// как [`ProjectOutcome::Ignored`].
 pub async fn project_event(pool: &PgPool, event: &TaskEvent) -> AppResult<ProjectOutcome> {
     let event_id = parse_uuid(&event.event_id)?;
     let task_id = parse_uuid(&event.task_id)?;
@@ -107,6 +121,8 @@ pub async fn project_event(pool: &PgPool, event: &TaskEvent) -> AppResult<Projec
     }
 }
 
+/// Применяет переход состояния задачи, соответствующий типу события.
+/// Переходы, недопустимые из текущего статуса, молча пропускаются.
 async fn apply_transition(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     task: &TaskRecord,
@@ -180,6 +196,9 @@ async fn apply_transition(
     Ok(())
 }
 
+/// Возвращает до 100 событий задачи в хронологическом порядке.
+/// При передаче `resume_after_event_id` — только события после указанного
+/// (используется для возобновления стрима по gRPC).
 pub async fn events_after(
     pool: &PgPool,
     task_id: Uuid,
@@ -220,10 +239,13 @@ pub async fn events_after(
     Ok(records)
 }
 
+/// Парсит UUID из строки события, ошибки формата → `AppError::Invalid`.
 fn parse_uuid(value: &str) -> AppResult<Uuid> {
     Uuid::parse_str(value).map_err(|_| AppError::Invalid("invalid UUID in event".into()))
 }
 
+/// Извлекает текст ошибки из payload события
+/// (поле `error` или `error_type`), с дефолтным сообщением.
 fn event_error(event: &TaskEvent) -> String {
     event
         .payload
@@ -234,6 +256,7 @@ fn event_error(event: &TaskEvent) -> String {
         .into()
 }
 
+/// Возвращает строковое имя типа события для записи в БД.
 fn event_type_name(event_type: &ProtocolEventType) -> &'static str {
     match event_type {
         ProtocolEventType::Started => "task.started",
@@ -245,6 +268,8 @@ fn event_type_name(event_type: &ProtocolEventType) -> &'static str {
     }
 }
 
+/// Маппит строковое имя типа события из БД в числовой код gRPC-enum.
+/// Неизвестные значения → `Unspecified`.
 fn event_type_to_grpc(value: &str) -> i32 {
     match value {
         "task.started" => GrpcTaskEventType::Started as i32,

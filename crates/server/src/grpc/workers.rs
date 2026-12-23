@@ -10,12 +10,15 @@ use contracts::task_cluster::v1::{
 };
 use tonic::{Request, Response, Status};
 
+/// gRPC-реализация сервиса воркеров (`taskcluster.v1.WorkerService`).
 pub struct WorkerGrpc {
     pub state: AppState,
 }
 
 #[tonic::async_trait]
 impl WorkerService for WorkerGrpc {
+    /// Возвращает список воркеров с опциональным фильтром по очереди
+    /// и прогресс текущего rollout'а обновлений.
     async fn list_workers(
         &self,
         request: Request<ListWorkersRequest>,
@@ -38,6 +41,7 @@ impl WorkerService for WorkerGrpc {
         }))
     }
 
+    /// Возвращает статус одного воркера.
     async fn get_worker(
         &self,
         request: Request<GetWorkerRequest>,
@@ -48,6 +52,9 @@ impl WorkerService for WorkerGrpc {
         Ok(Response::new(worker_status(worker)))
     }
 
+    /// Рассылает команду обновления воркерам (одному, если задан
+    /// `worker_id`, либо всем подходящим по очереди и языку) и
+    /// возвращает результат по каждому адресату.
     async fn update_workers(
         &self,
         request: Request<UpdateWorkersRequest>,
@@ -86,6 +93,7 @@ impl WorkerService for WorkerGrpc {
     }
 }
 
+/// Конвертирует доменный статус воркера в gRPC-представление.
 fn worker_status(worker: WorkerStatus) -> GrpcWorkerStatus {
     GrpcWorkerStatus {
         worker_id: worker.worker_id,

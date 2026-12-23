@@ -5,6 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
 
+/// Издатель событий задач в Centrifugo для realtime-подписок клиентов.
+/// При отсутствии подключения (пустой URL) работает как no-op.
 #[derive(Clone)]
 pub struct CentrifugoPublisher {
     client: Option<Client>,
@@ -12,6 +14,8 @@ pub struct CentrifugoPublisher {
 }
 
 impl CentrifugoPublisher {
+    /// Подключается к Centrifugo. Если URL пустой — возвращает
+    /// отключённый (no-op) издатель. Токен опционален.
     pub async fn connect(url: &str, token: &str) -> AppResult<Self> {
         if url.trim().is_empty() {
             return Ok(Self {
@@ -39,6 +43,7 @@ impl CentrifugoPublisher {
         })
     }
 
+    /// Создаёт издатель без подключения: все вызовы `publish` — no-op.
     pub fn disabled() -> Self {
         Self {
             client: None,
@@ -46,6 +51,8 @@ impl CentrifugoPublisher {
         }
     }
 
+    /// Публикует событие в канал `tasks.events.<task_id>`.
+    /// Подписки на каналы создаются лениво и переиспользуются.
     pub async fn publish(&self, task_id: &str, payload: &str) -> AppResult<()> {
         let Some(client) = &self.client else {
             return Ok(());
@@ -76,6 +83,7 @@ impl CentrifugoPublisher {
             .map_err(|error| AppError::Internal(error.to_string()))
     }
 
+    /// Закрывает подключение к Centrifugo, если оно было установлено.
     pub async fn close(&self) {
         if let Some(client) = &self.client {
             client.close().await;

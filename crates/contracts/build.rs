@@ -1,4 +1,6 @@
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Берём встроенный бинарник protoc, чтобы сборка не зависела от
+    // установленного в системе компилятора protobuf.
     let protoc = protoc_bin_vendored::protoc_bin_path()?;
     let protoc_include = protoc_bin_vendored::include_path()?;
 

@@ -48,6 +48,7 @@ pub async fn run(
     }
 }
 
+/// Текущее время в UTC в формате RFC 3339.
 fn now_rfc3339() -> Result<String, AnyError> {
     Ok(OffsetDateTime::now_utc().format(&Rfc3339)?)
 }

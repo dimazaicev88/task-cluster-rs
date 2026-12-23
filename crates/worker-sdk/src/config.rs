@@ -38,6 +38,8 @@ pub struct WorkerConfig {
 }
 
 impl WorkerConfig {
+    /// Загружает конфигурацию из переменных окружения
+    /// (и `.env` в текущей директории, если он есть) и валидирует её.
     pub fn load() -> Result<Self, String> {
         let dir = env::current_dir().expect("can't get current dir");
         let env_file = dir.join(".env");
@@ -66,6 +68,8 @@ impl WorkerConfig {
     }
 }
 
+/// Проверяет, что имя очереди — один валидный токен NATS-субжекта
+/// (латиница, цифры, `-` и `_`, без точек и пробелов).
 fn is_valid_queue_token(queue: &str) -> bool {
     !queue.is_empty()
         && queue

@@ -6,12 +6,19 @@ use async_nats::HeaderMap;
 use serde_json::Value;
 use std::time::Duration;
 
+/// Результат одной итерации публикации из outbox.
 enum PublishOutcome {
+    /// Событие опубликовано в NATS.
     Published,
+    /// Нет неопубликованных записей.
     Empty,
+    /// Публикация не удалась: (число попыток, текст ошибки).
     Failed(i32, String),
 }
 
+/// Бесконечный цикл публикатора outbox: забирает неопубликованные
+/// записи из PostgreSQL и отправляет их в JetStream. При неудаче
+/// ждёт backoff-задержку, при пустом outbox — 100 мс.
 pub async fn run(state: AppState) -> AppResult<()> {
     loop {
         match publish_next(&state).await? {
@@ -30,6 +37,9 @@ pub async fn run(state: AppState) -> AppResult<()> {
     }
 }
 
+/// Публикует одну следующую запись из outbox в транзакции:
+/// при успехе помечает её опубликованной, при ошибке — фиксирует
+/// неудачную попытку. Блокировка строки снимается коммитом.
 async fn publish_next(state: &AppState) -> AppResult<PublishOutcome> {
     let mut tx = state.pool.begin().await?;
     let Some(record) = outbox::lock_next(&mut tx).await? else {
@@ -51,6 +61,7 @@ async fn publish_next(state: &AppState) -> AppResult<PublishOutcome> {
     }
 }
 
+/// Отправляет запись в JetStream с заголовками и ждёт ack от сервера.
 async fn publish_record(state: &AppState, record: &OutboxRecord) -> Result<(), String> {
     let headers = nats_headers(&record.headers)?;
     let ack = state
@@ -68,6 +79,7 @@ async fn publish_record(state: &AppState, record: &OutboxRecord) -> Result<(), S
     Ok(())
 }
 
+/// Конвертирует JSON-объект заголовков из БД в NATS `HeaderMap`.
 fn nats_headers(value: &Value) -> Result<HeaderMap, String> {
     let object = value
         .as_object()
@@ -80,6 +92,7 @@ fn nats_headers(value: &Value) -> Result<HeaderMap, String> {
     Ok(headers)
 }
 
+/// Возвращает число неопубликованных записей в outbox (для метрик).
 pub async fn pending_count(pool: &sqlx::PgPool) -> AppResult<i64> {
     Ok(
         sqlx::query_scalar("SELECT count(*) FROM outbox WHERE published_at IS NULL")

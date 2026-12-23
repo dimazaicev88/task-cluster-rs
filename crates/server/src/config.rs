@@ -3,13 +3,19 @@ use envconfig::Envconfig;
 use envro::load_dotenv_in_env_vars;
 use std::env;
 
+/// Конфигурация одной очереди для провижининга в NATS.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueueConfig {
     pub name: String,
+    /// Суммарная ёмкость очереди по всем воркерам.
     pub total_capacity: i64,
 }
 
 impl QueueConfig {
+    /// Лимит одновременных сообщений для консьюмера JetStream —
+    /// примерно 1.5x от суммарной ёмкости (запас на ретраи),
+    /// с округлением вверх. Ошибка при нулевой или слишком
+    /// большой ёмкости.
     pub fn consumer_limit(&self) -> Result<i64, String> {
         if self.total_capacity <= 0 {
             return Err(format!("queue {} capacity must be >= 1", self.name));
@@ -79,6 +85,7 @@ impl ServerConfig {
         Self::init_from_env().map_err(|e| e.to_string())
     }
 
+    /// Проверяет обязательные для запуска сервера параметры.
     pub fn validate_for_run(&self) -> Result<(), String> {
         if self.database_url.trim().is_empty() {
             return Err("DATABASE_URL must not be empty".into());
@@ -86,6 +93,8 @@ impl ServerConfig {
         Ok(())
     }
 
+    /// Проверяет параметры провижининга NATS и возвращает
+    /// распарсенный список очередей из `PROVISION_QUEUES`.
     pub fn validate_for_provision(&self) -> Result<Vec<QueueConfig>, String> {
         if self.nats_replicas == 0 {
             return Err("NATS_REPLICAS must be >= 1".into());
@@ -97,6 +106,9 @@ impl ServerConfig {
     }
 }
 
+/// Парсит `PROVISION_QUEUES` формата `name:capacity[,name:capacity...]`.
+/// Отклоняет пустые значения, невалидные имена, дубликаты и
+/// ёмкость меньше 1.
 fn parse_queue_configs(value: &str) -> Result<Vec<QueueConfig>, String> {
     let mut queues = Vec::new();
 
@@ -133,6 +145,7 @@ fn parse_queue_configs(value: &str) -> Result<Vec<QueueConfig>, String> {
     Ok(queues)
 }
 
+/// Проверяет, что имя очереди — один валидный токен NATS-субжекта.
 fn is_valid_queue_token(queue: &str) -> bool {
     !queue.is_empty()
         && queue

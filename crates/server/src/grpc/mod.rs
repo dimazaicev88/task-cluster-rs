@@ -10,6 +10,11 @@ use std::time::Duration;
 use tonic::transport::{Identity, ServerTlsConfig};
 use tonic::{Request, Status};
 
+/// Запускает gRPC-сервер с сервисами задач и воркеров.
+///
+/// Если в конфиге заданы пути к TLS-сертификату и ключу — включает TLS
+/// (они обязаны быть заданы вместе, иначе ошибка конфигурации).
+/// Оба сервиса защищены bearer-интерсептором, аналогичным HTTP API.
 pub async fn serve(state: AppState, address: SocketAddr) -> Result<(), AppError> {
     let token = state.config.api_token.clone();
     let task_service = tasks::TaskGrpc {
@@ -58,6 +63,8 @@ pub async fn serve(state: AppState, address: SocketAddr) -> Result<(), AppError>
         .map_err(|error| AppError::Internal(error.to_string()))
 }
 
+/// Строит интерсептор авторизации: при непустом токене требует
+/// metadata `authorization: Bearer <token>`, иначе пропускает всё.
 fn interceptor(
     token: String,
 ) -> impl Fn(Request<()>) -> Result<Request<()>, Status> + Clone + Send + 'static {
@@ -78,6 +85,7 @@ fn interceptor(
     }
 }
 
+/// Преобразует доменную ошибку в gRPC-статус с подходящим кодом.
 pub fn status(error: AppError) -> Status {
     match error {
         AppError::Invalid(message) => Status::invalid_argument(message),

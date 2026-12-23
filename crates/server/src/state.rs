@@ -6,6 +6,8 @@ use async_nats::jetstream::Context as JetStream;
 use sqlx::PgPool;
 use std::sync::Arc;
 
+/// Разделяемое состояние приложения, доступное всем обработчикам
+/// и фоновым сервисам.
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,

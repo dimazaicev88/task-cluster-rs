@@ -14,18 +14,27 @@ use uuid::Uuid;
 
 const MAX_PAGE_SIZE: u32 = 100;
 
+/// Курсор пагинации в сериализованном виде (перед base64-кодированием).
 #[derive(Debug, Serialize, Deserialize)]
 struct Cursor {
     created_at: String,
     id: Uuid,
 }
 
+/// Распарсенный курсор с уже декодированной меткой времени.
 #[derive(Debug)]
 struct DecodedCursor {
     created_at: OffsetDateTime,
     id: Uuid,
 }
 
+/// Создаёт задачу и записывает событие её публикации в outbox
+/// в одной транзакции (паттерн transactional outbox).
+///
+/// Если передан `idempotency_key` и задача с таким ключом уже существует,
+/// возвращает существующую задачу, не создавая дубликат. То же самое
+/// происходит при гонке на уникальном индексе: конфликт вставки
+/// разрешается повторным чтением по ключу.
 pub async fn create_task(pool: &PgPool, submission: TaskSubmission) -> AppResult<TaskAccepted> {
     validate_submission(&submission)?;
     if let Some(key) = &submission.idempotency_key
@@ -104,6 +113,8 @@ pub async fn create_task(pool: &PgPool, submission: TaskSubmission) -> AppResult
     })
 }
 
+/// Возвращает статус задачи по идентификатору.
+/// Ошибка `NotFound`, если задачи нет.
 pub async fn get_task(pool: &PgPool, task_id: Uuid) -> AppResult<TaskStatus> {
     let record = sqlx::query_as::<_, TaskRecord>("SELECT * FROM tasks WHERE id = $1")
         .bind(task_id)
@@ -113,6 +124,7 @@ pub async fn get_task(pool: &PgPool, task_id: Uuid) -> AppResult<TaskStatus> {
     record.into_status()
 }
 
+/// Возвращает «сырую» запись задачи или `None`, если она не найдена.
 pub async fn get_task_record(pool: &PgPool, task_id: Uuid) -> AppResult<Option<TaskRecord>> {
     Ok(
         sqlx::query_as::<_, TaskRecord>("SELECT * FROM tasks WHERE id = $1")
@@ -122,6 +134,7 @@ pub async fn get_task_record(pool: &PgPool, task_id: Uuid) -> AppResult<Option<T
     )
 }
 
+/// Ищет задачу по ключу идемпотентности.
 async fn get_task_by_key(pool: &PgPool, key: &str) -> AppResult<Option<TaskRecord>> {
     Ok(
         sqlx::query_as::<_, TaskRecord>("SELECT * FROM tasks WHERE idempotency_key = $1")
@@ -131,6 +144,11 @@ async fn get_task_by_key(pool: &PgPool, key: &str) -> AppResult<Option<TaskRecor
     )
 }
 
+/// Возвращает страницу задач по фильтру с курсорной пагинацией
+/// (сортировка по убыванию `created_at`, затем `id`).
+///
+/// Запрашивает на одну запись больше лимита, чтобы понять, есть ли
+/// следующая страница, и тогда формирует `next_cursor`.
 pub async fn list_tasks(pool: &PgPool, filter: TaskFilter) -> AppResult<TaskPage> {
     let limit = filter.limit.clamp(1, MAX_PAGE_SIZE);
     let cursor = filter.cursor.as_deref().map(decode_cursor).transpose()?;
@@ -174,6 +192,8 @@ pub async fn list_tasks(pool: &PgPool, filter: TaskFilter) -> AppResult<TaskPage
     Ok(TaskPage { tasks, next_cursor })
 }
 
+/// Кодирует позицию последней записи страницы в непрозрачный курсор
+/// (JSON в base64-url без padding).
 fn encode_cursor(record: &TaskRecord) -> AppResult<String> {
     let cursor = Cursor {
         created_at: record.created_at.format(&Rfc3339)?,
@@ -182,6 +202,8 @@ fn encode_cursor(record: &TaskRecord) -> AppResult<String> {
     Ok(URL_SAFE_NO_PAD.encode(serde_json::to_vec(&cursor)?))
 }
 
+/// Декодирует и валидирует курсор пагинации.
+/// Любая ошибка формата превращается в `AppError::Invalid`.
 fn decode_cursor(value: &str) -> AppResult<DecodedCursor> {
     let decoded = URL_SAFE_NO_PAD
         .decode(value)

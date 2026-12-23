@@ -14,12 +14,15 @@ use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status};
 use uuid::Uuid;
 
+/// gRPC-реализация сервиса задач (`taskcluster.v1.TaskService`).
 pub struct TaskGrpc {
     pub state: AppState,
 }
 
 #[tonic::async_trait]
 impl TaskService for TaskGrpc {
+    /// Ставит задачу в очередь. `payload_json` обязан быть валидным JSON;
+    /// пустой `idempotency_key` трактуется как его отсутствие.
     async fn enqueue(
         &self,
         request: Request<EnqueueRequest>,
@@ -45,6 +48,7 @@ impl TaskService for TaskGrpc {
         }))
     }
 
+    /// Возвращает текущий статус задачи по идентификатору.
     async fn get(&self, request: Request<GetTaskRequest>) -> Result<Response<TaskStatus>, Status> {
         let task = tasks::get(&self.state, &request.into_inner().task_id)
             .await
@@ -52,6 +56,7 @@ impl TaskService for TaskGrpc {
         Ok(Response::new(domain_status(task)))
     }
 
+    /// Возвращает страницу задач с фильтрацией и курсорной пагинацией.
     async fn list(
         &self,
         request: Request<ListTasksRequest>,
@@ -80,6 +85,7 @@ impl TaskService for TaskGrpc {
         }))
     }
 
+    /// Запрашивает отмену задачи и возвращает её текущий статус.
     async fn cancel(
         &self,
         request: Request<CancelTaskRequest>,
@@ -96,6 +102,9 @@ impl TaskService for TaskGrpc {
 
     type WatchStream = ReceiverStream<Result<WatchResponse, Status>>;
 
+    /// Серверный стрим: сначала отдаёт текущий статус задачи, затем
+    /// поллит аудит-лог и шлёт новые события до терминального статуса.
+    /// Поддерживает возобновление через `resume_after_event_id`.
     async fn watch(
         &self,
         request: Request<WatchTaskRequest>,
@@ -169,6 +178,7 @@ impl TaskService for TaskGrpc {
     }
 }
 
+/// Конвертирует доменный статус задачи в gRPC-представление.
 fn domain_status(task: DomainTaskStatus) -> TaskStatus {
     TaskStatus {
         task_id: task.task_id,

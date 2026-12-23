@@ -5,6 +5,7 @@ use crate::domain::{
 use crate::state::AppState;
 use contracts::protocol::{SCHEMA_VERSION, WorkerLanguage, WorkerUpdate};
 
+/// Возвращает список воркеров и прогресс текущего rollout'а обновлений.
 pub async fn list(state: &AppState) -> AppResult<WorkerList> {
     Ok(WorkerList {
         workers: state.workers.list().await,
@@ -12,6 +13,7 @@ pub async fn list(state: &AppState) -> AppResult<WorkerList> {
     })
 }
 
+/// Возвращает статус воркера; ошибка `NotFound`, если воркер неизвестен.
 pub async fn get(state: &AppState, worker_id: &str) -> AppResult<WorkerStatus> {
     state
         .workers
@@ -20,6 +22,12 @@ pub async fn get(state: &AppState, worker_id: &str) -> AppResult<WorkerStatus> {
         .ok_or_else(|| AppError::NotFound("worker not found".into()))
 }
 
+/// Рассылает воркерам команду обновления через NATS и фиксирует
+/// начало rollout'а в реестре.
+///
+/// Если задан `worker_id` — адресует конкретному воркеру
+/// (субжект `workers.update.<id>`), иначе — всем воркерам,
+/// подходящим под фильтры по очереди и языку.
 pub async fn update(
     state: &AppState,
     request: WorkerUpdateRequest,
@@ -79,6 +87,9 @@ pub async fn update(
         .collect())
 }
 
+/// Проверяет корректность запроса на обновление: непустая версия,
+/// http(s)-URL артефакта, sha256 из 64 hex-символов, валидные
+/// фильтры очереди и языка.
 fn validate_update(request: &WorkerUpdateRequest) -> AppResult<()> {
     if request.version.trim().is_empty() {
         return Err(AppError::Invalid("version must not be empty".into()));

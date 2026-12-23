@@ -8,6 +8,13 @@ use async_nats::jetstream::consumer::PullConsumer;
 use contracts::protocol::{SCHEMA_VERSION, TaskEvent, TaskEventType};
 use futures_util::StreamExt;
 
+/// Основной цикл проектора событий: читает `TaskEvent` из стрима
+/// `TASK_EVENTS` и проецирует их на состояние задач в PostgreSQL.
+///
+/// Невалидные и неприменимые события терминируются (`Term`), временные
+/// ошибки БД — отрицательным подтверждением (`Nak`) для повторной
+/// доставки. Каждое применённое событие дублируется в Centrifugo
+/// для realtime-подписчиков.
 pub async fn run(state: AppState) -> AppResult<()> {
     let stream = state.jetstream.get_stream("TASK_EVENTS").await?;
     let consumer: PullConsumer = stream
@@ -58,6 +65,8 @@ pub async fn run(state: AppState) -> AppResult<()> {
     Ok(())
 }
 
+/// Возвращает лаг проектора: число событий, ожидающих обработки
+/// и подтверждения в консьюмере JetStream.
 pub async fn lag(state: &AppState) -> AppResult<i64> {
     let stream = state.jetstream.get_stream("TASK_EVENTS").await?;
     let mut consumer: PullConsumer = stream.get_consumer("SERVER_EVENT_PROJECTOR").await?;
@@ -65,6 +74,8 @@ pub async fn lag(state: &AppState) -> AppResult<i64> {
     Ok(info.num_pending as i64 + info.num_ack_pending as i64)
 }
 
+/// Обновляет метрики по типу события: успехи/ошибки/ретраи задач,
+/// длительность выполнения и повторные попытки.
 fn record_metrics(state: &AppState, event: &TaskEvent) {
     match event.event_type {
         TaskEventType::Succeeded => {

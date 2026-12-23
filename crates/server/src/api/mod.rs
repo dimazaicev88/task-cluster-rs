@@ -15,11 +15,13 @@ use axum::{Router, middleware as axum_middleware};
 use serde::Serialize;
 use sqlx::Row;
 
+/// Тело ответа об ошибке в JSON-формате.
 #[derive(Debug, Serialize)]
 pub struct ErrorResponse {
     pub error: String,
 }
 
+/// Статус проверки здоровья сервиса и его зависимостей.
 #[derive(Debug, Serialize)]
 pub struct HealthStatus {
     pub status: String,
@@ -27,6 +29,8 @@ pub struct HealthStatus {
     pub nats: String,
 }
 
+/// Собирает корневой HTTP-роутер: маршруты задач и воркеров,
+/// health-эндпоинты, метрики и middleware авторизации по токену.
 pub fn router(state: AppState) -> Router {
     let token = state.config.api_token.clone();
     Router::new()
@@ -39,6 +43,8 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
+/// Middleware авторизации: если в конфиге задан токен, требует заголовок
+/// `Authorization: Bearer <token>`. При пустом токене пропускает всё.
 async fn authorize(
     State(token): State<String>,
     request: Request<Body>,
@@ -64,6 +70,7 @@ async fn authorize(
     }
 }
 
+/// Liveness-проба: процесс запущен, зависимости не проверяются.
 async fn liveness() -> Json<HealthStatus> {
     Json(HealthStatus {
         status: "ok".into(),
@@ -72,6 +79,8 @@ async fn liveness() -> Json<HealthStatus> {
     })
 }
 
+/// Readiness-проба: проверяет доступность PostgreSQL и NATS.
+/// Возвращает 503, если хотя бы одна зависимость недоступна.
 async fn readiness(
     State(state): State<AppState>,
 ) -> Result<Json<HealthStatus>, (StatusCode, Json<HealthStatus>)> {
@@ -98,6 +107,8 @@ async fn readiness(
     }
 }
 
+/// Отдаёт метрики в формате Prometheus: глубину outbox, лаг проектора
+/// событий и суммарные показатели воркеров (in-flight / capacity).
 async fn metrics(
     State(state): State<AppState>,
 ) -> Result<String, (StatusCode, Json<ErrorResponse>)> {
@@ -111,6 +122,8 @@ async fn metrics(
     Ok(state.metrics.render(pending, lag, in_flight, capacity))
 }
 
+/// Преобразует доменную ошибку в HTTP-ответ с подходящим статус-кодом.
+/// Внутренние ошибки логируются, но наружу отдаётся общее сообщение.
 pub fn error_response(error: AppError) -> (StatusCode, Json<ErrorResponse>) {
     match error {
         AppError::Invalid(message) => (
@@ -136,6 +149,8 @@ pub fn error_response(error: AppError) -> (StatusCode, Json<ErrorResponse>) {
     }
 }
 
+/// Собирает запрос на обновление воркера из параметров API
+/// (общий хелпер для HTTP- и gRPC-слоёв).
 pub fn update_request(
     worker_id: Option<String>,
     version: String,

@@ -3,6 +3,12 @@ use async_nats::jetstream::{AckKind, message::Message as JsMessage};
 use contracts::protocol::TaskEnvelope;
 use std::time::Duration;
 
+/// Обрабатывает одно сообщение из очереди задач.
+///
+/// Пока задача выполняется, каждые `ack_wait / 3` продлевает её
+/// ack-дедлайн (`AckKind::Progress`). По завершении подтверждает
+/// сообщение, при ошибке — отправляет `Nak` с задержкой 5 секунд
+/// для повторной доставки. Невалидные сообщения терминируются (`Term`).
 pub async fn process_message(message: JsMessage, ack_wait: Duration) -> Result<(), AnyError> {
     let task: TaskEnvelope = match serde_json::from_slice(&message.payload) {
         Ok(task) => task,
