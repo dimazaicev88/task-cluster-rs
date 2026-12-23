@@ -1093,33 +1093,35 @@ NATS_URL=nats://nats-1:4222,nats://nats-2:4222,nats://nats-3:4222
 DATABASE_URL=postgres://...
 NATS_REPLICAS=3
 NATS_JOBS_MAX_BYTES=-1
-PROVISION_QUEUES=default:2000
 SHUTDOWN_TIMEOUT=30s
 LOG_FORMAT=json
 ```
 
 ### Воркер
 
-```text
-SERVER_GRPC_ADDR=task-server:50051
-SERVER_API_TOKEN=change-me
-NATS_URL=nats://nats-1:4222,nats://nats-2:4222,nats://nats-3:4222
-WORKER_ID=worker-lxc-001
-WORKER_QUEUE=default
-WORKER_STREAM=JOBS
-WORKER_CONSUMER=WORKERS_DEFAULT
-WORKER_CONCURRENCY=1
-WORKER_ACK_WAIT=60s
-WORKER_HEARTBEAT_INTERVAL=5s
-WORKER_SHUTDOWN_TIMEOUT=30s
-LOG_FORMAT=json
+Воркер разворачивается в LXC- или Docker-контейнере и читает TOML-файл
+(путь передаётся аргументом командной строки, по умолчанию `config.toml`):
+
+```toml
+nats_url = "nats://nats-1:4222"
+queue = "default"
+concurrency = 1
+
+# необязательные параметры и их значения по умолчанию:
+# worker_id = "<hostname контейнера>"
+# stream = "JOBS"
+# consumer = "WORKERS_<QUEUE>"        # WORKERS_DEFAULT для queue = "default"
+# ack_wait = "60s"
+# heartbeat_interval = "5s"
+# shutdown_timeout = "30s"
+# log_format = "json"
 ```
 
-`SERVER_GRPC_ADDR` и `SERVER_API_TOKEN` нужны при использовании `TaskClient`/`TaskInspector`; consumer-only воркеру достаточно NATS-конфигурации.
+`SERVER_GRPC_ADDR` и `SERVER_API_TOKEN` нужны при использовании `TaskClient`/`TaskInspector`; consumer-only воркеру достаточно NATS-конфигурации. Durable-консьюмер очереди воркер создаёт сам при подключении; `max_ack_pending` и `max_waiting` рассчитываются от его `concurrency` (≈1.5×).
 
 Валидация при старте:
 
-- `WORKER_CONCURRENCY >= 1`;
+- `concurrency >= 1`;
 - `worker_id` непустой;
 - queue безопасен для NATS subject;
 - Stream и Consumer существуют;

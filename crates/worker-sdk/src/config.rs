@@ -1,53 +1,80 @@
 use common::duration::EnvDuration;
-use envconfig::Envconfig;
-use envro::load_dotenv_in_env_vars;
-use std::env;
+use serde::{Deserialize, Deserializer};
+use std::path::Path;
 
 /// Конфигурация воркера (plan.md, раздел 14).
-#[derive(Envconfig, Debug, Clone)]
+///
+/// Воркер разворачивается в LXC- или Docker-контейнере и читает
+/// настройки из TOML-файла (`config.toml`), путь к которому передаётся
+/// аргументом командной строки. Минимальный файл:
+///
+/// ```toml
+/// nats_url = "nats://nats:4222"
+/// queue = "default"
+/// concurrency = 4
+/// ```
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorkerConfig {
-    #[envconfig(from = "NATS_URL")]
+    /// Адрес NATS, например `nats://nats:4222`.
     pub nats_url: String,
 
-    #[envconfig(from = "WORKER_ID")]
-    pub worker_id: String,
-
-    #[envconfig(from = "WORKER_QUEUE")]
+    /// Очередь, которую обслуживает воркер (один токен NATS-субжекта).
     pub queue: String,
 
-    #[envconfig(from = "WORKER_STREAM")]
+    /// Идентификатор воркера; если не задан — hostname контейнера.
+    #[serde(default)]
+    pub worker_id: String,
+
+    /// Стрим JetStream с задачами.
+    #[serde(default = "default_stream")]
     pub stream: String,
 
-    #[envconfig(from = "WORKER_CONSUMER")]
+    /// Durable-консьюмер очереди; если не задан — `WORKERS_<QUEUE>`.
+    #[serde(default)]
     pub consumer: String,
 
-    #[envconfig(from = "WORKER_CONCURRENCY", default = "1")]
+    /// Число одновременно выполняемых задач.
+    #[serde(default = "default_concurrency")]
     pub concurrency: usize,
 
-    #[envconfig(from = "WORKER_ACK_WAIT", default = "60s")]
+    /// Время ожидания подтверждения задачи до повторной доставки.
+    #[serde(default = "default_ack_wait", deserialize_with = "de_duration")]
     pub ack_wait: EnvDuration,
 
-    #[envconfig(from = "WORKER_HEARTBEAT_INTERVAL", default = "5s")]
+    /// Интервал отправки heartbeat.
+    #[serde(
+        default = "default_heartbeat_interval",
+        deserialize_with = "de_duration"
+    )]
     pub heartbeat_interval: EnvDuration,
 
-    #[envconfig(from = "WORKER_SHUTDOWN_TIMEOUT", default = "30s")]
+    /// Таймаут ожидания завершения активных задач при остановке.
+    #[serde(default = "default_shutdown_timeout", deserialize_with = "de_duration")]
     pub shutdown_timeout: EnvDuration,
 
-    #[envconfig(from = "LOG_FORMAT", default = "json")]
+    /// Формат логов: `json` или `pretty`.
+    #[serde(default = "default_log_format")]
     pub log_format: String,
 }
 
 impl WorkerConfig {
-    /// Загружает конфигурацию из переменных окружения
-    /// (и `.env` в текущей директории, если он есть) и валидирует её.
-    pub fn load() -> Result<Self, String> {
-        let dir = env::current_dir().expect("can't get current dir");
-        let env_file = dir.join(".env");
-        if env_file.is_file() {
-            let _ = load_dotenv_in_env_vars(&env_file, false);
+    /// Загружает конфигурацию из TOML-файла, подставляет значения
+    /// по умолчанию и валидирует результат.
+    pub fn load(path: impl AsRef<Path>) -> Result<Self, String> {
+        let path = path.as_ref();
+        let content = std::fs::read_to_string(path)
+            .map_err(|e| format!("can't read config file {}: {e}", path.display()))?;
+        let mut config: Self =
+            toml::from_str(&content).map_err(|e| format!("invalid config file: {e}"))?;
+
+        if config.worker_id.is_empty() {
+            config.worker_id = default_worker_id();
+        }
+        if config.consumer.is_empty() {
+            config.consumer = format!("WORKERS_{}", config.queue.to_uppercase());
         }
 
-        let config = Self::init_from_env().map_err(|e| e.to_string())?;
         config.validate()?;
         Ok(config)
     }
@@ -55,17 +82,71 @@ impl WorkerConfig {
     /// Валидация при старте (plan.md, раздел 14).
     pub fn validate(&self) -> Result<(), String> {
         if self.concurrency < 1 {
-            return Err("WORKER_CONCURRENCY must be >= 1".into());
+            return Err("concurrency must be >= 1".into());
         }
 
         if !is_valid_queue_token(&self.queue) {
             return Err(format!(
-                "WORKER_QUEUE must be a single NATS subject token without dots and spaces: {}",
+                "queue must be a single NATS subject token without dots and spaces: {}",
                 self.queue
             ));
         }
         Ok(())
     }
+
+    /// Лимит одновременных сообщений для консьюмера JetStream —
+    /// примерно 1.5x от concurrency воркера (запас на ретраи),
+    /// с округлением вверх.
+    pub fn consumer_limit(&self) -> Result<i64, String> {
+        let concurrency =
+            i64::try_from(self.concurrency).map_err(|_| "concurrency is too large".to_string())?;
+        concurrency
+            .checked_mul(3)
+            .map(|value| value / 2 + value % 2)
+            .ok_or_else(|| "concurrency is too large".to_string())
+    }
+}
+
+/// Идентификатор воркера по умолчанию — hostname контейнера,
+/// иначе случайный суффикс.
+fn default_worker_id() -> String {
+    std::env::var("HOSTNAME")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| format!("worker-{}", &uuid::Uuid::now_v7().simple().to_string()[..8]))
+}
+
+fn default_stream() -> String {
+    "JOBS".into()
+}
+
+fn default_concurrency() -> usize {
+    1
+}
+
+fn default_ack_wait() -> EnvDuration {
+    EnvDuration(std::time::Duration::from_secs(60))
+}
+
+fn default_heartbeat_interval() -> EnvDuration {
+    EnvDuration(std::time::Duration::from_secs(5))
+}
+
+fn default_shutdown_timeout() -> EnvDuration {
+    EnvDuration(std::time::Duration::from_secs(30))
+}
+
+fn default_log_format() -> String {
+    "json".into()
+}
+
+/// Десериализует длительность из строки вида `60s` или `60`.
+fn de_duration<'de, D>(deserializer: D) -> Result<EnvDuration, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    value.parse().map_err(serde::de::Error::custom)
 }
 
 /// Проверяет, что имя очереди — один валидный токен NATS-субжекта
@@ -83,31 +164,83 @@ mod tests {
     use std::time::Duration;
 
     fn valid_config() -> WorkerConfig {
-        WorkerConfig {
-            nats_url: "nats://127.0.0.1:4222".into(),
-            worker_id: "worker-1".into(),
-            queue: "default".into(),
-            stream: "JOBS".into(),
-            consumer: "WORKERS_DEFAULT".into(),
-            concurrency: 1,
-            ack_wait: EnvDuration(Duration::from_secs(60)),
-            heartbeat_interval: EnvDuration(Duration::from_secs(5)),
-            shutdown_timeout: EnvDuration(Duration::from_secs(30)),
-            log_format: "json".into(),
-        }
+        toml::from_str(
+            r#"
+            nats_url = "nats://127.0.0.1:4222"
+            worker_id = "worker-1"
+            queue = "default"
+            "#,
+        )
+        .unwrap()
     }
 
     #[test]
-    fn parses_duration_with_and_without_suffix() {
-        assert_eq!(
-            "60s".parse::<EnvDuration>().unwrap().0,
-            Duration::from_secs(60)
+    fn fills_defaults_for_minimal_config() {
+        let config = valid_config();
+        assert_eq!(config.stream, "JOBS");
+        assert_eq!(config.consumer, "");
+        assert_eq!(config.concurrency, 1);
+        assert_eq!(config.ack_wait.0, Duration::from_secs(60));
+        assert_eq!(config.heartbeat_interval.0, Duration::from_secs(5));
+        assert_eq!(config.shutdown_timeout.0, Duration::from_secs(30));
+        assert_eq!(config.log_format, "json");
+    }
+
+    #[test]
+    fn parses_full_config() {
+        let config: WorkerConfig = toml::from_str(
+            r#"
+            nats_url = "nats://nats:4222"
+            worker_id = "worker-lxc-001"
+            queue = "high-priority"
+            stream = "JOBS"
+            consumer = "WORKERS_HIGH"
+            concurrency = 4
+            ack_wait = "90s"
+            heartbeat_interval = "10s"
+            shutdown_timeout = "45"
+            log_format = "pretty"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(config.queue, "high-priority");
+        assert_eq!(config.concurrency, 4);
+        assert_eq!(config.ack_wait.0, Duration::from_secs(90));
+        assert_eq!(config.shutdown_timeout.0, Duration::from_secs(45));
+        assert_eq!(config.log_format, "pretty");
+    }
+
+    #[test]
+    fn rejects_unknown_fields() {
+        let result: Result<WorkerConfig, _> = toml::from_str(
+            r#"
+            nats_url = "nats://127.0.0.1:4222"
+            queue = "default"
+            unknown_option = 1
+            "#,
         );
-        assert_eq!(
-            "45".parse::<EnvDuration>().unwrap().0,
-            Duration::from_secs(45)
-        );
-        assert!("abc".parse::<EnvDuration>().is_err());
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn load_derives_consumer_from_queue() {
+        let dir = std::env::temp_dir().join(format!("worker-sdk-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(
+            &path,
+            r#"
+            nats_url = "nats://127.0.0.1:4222"
+            worker_id = "worker-1"
+            queue = "high-priority"
+            "#,
+        )
+        .unwrap();
+
+        let config = WorkerConfig::load(&path).unwrap();
+        assert_eq!(config.consumer, "WORKERS_HIGH-PRIORITY");
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -136,5 +269,15 @@ mod tests {
         let mut config = valid_config();
         config.queue = "two.tokens".into();
         assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn calculates_consumer_limit_from_concurrency() {
+        let mut config = valid_config();
+        config.concurrency = 2000;
+        assert_eq!(config.consumer_limit().unwrap(), 3000);
+
+        config.concurrency = 1;
+        assert_eq!(config.consumer_limit().unwrap(), 2);
     }
 }

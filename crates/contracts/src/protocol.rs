@@ -29,22 +29,31 @@ pub struct TaskEnvelope {
 /// во время выполнения.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TaskEvent {
+
     /// Версия схемы сообщения (см. [`SCHEMA_VERSION`]).
     pub schema_version: u32,
+
     /// Уникальный идентификатор самого события.
     pub event_id: String,
+
     /// Идентификатор задачи, к которой относится событие.
     pub task_id: String,
+
     /// Тип события (старт, прогресс, завершение и т.д.).
     pub event_type: TaskEventType,
+
     /// Идентификатор воркера, породившего событие.
     pub worker_id: String,
+
     /// Идентификатор конкретного экземпляра (процесса) воркера.
     pub instance_id: String,
+
     /// Номер попытки выполнения задачи (начиная с 1).
     pub attempt: u32,
+
     /// Время возникновения события (RFC 3339).
     pub occurred_at: String,
+
     /// Дополнительные данные события (прогресс, ошибка и т.п.).
     pub payload: Value,
 }
@@ -99,26 +108,37 @@ pub struct CancelRequest {
 /// его, чтобы отслеживать доступные мощности и отключать зависшие воркеры.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorkerHeartbeat {
+
     /// Версия схемы сообщения (см. [`SCHEMA_VERSION`]).
     pub schema_version: u32,
+
     /// Идентификатор воркера.
     pub worker_id: String,
+
     /// Идентификатор конкретного экземпляра (процесса) воркера.
     pub instance_id: String,
+
     /// Язык реализации воркера.
     pub language: WorkerLanguage,
+
     /// Очередь, которую обслуживает воркер.
     pub queue: String,
+
     /// Максимальное число одновременно выполняемых задач.
     pub capacity: usize,
     /// Число задач, выполняемых в данный момент.
+
     pub in_flight: usize,
+
     /// Время запуска экземпляра воркера (RFC 3339).
     pub started_at: String,
+
     /// Время отправки heartbeat (RFC 3339).
     pub timestamp: String,
+
     /// Версия кода воркера.
     pub version: String,
+
 }
 
 /// Язык, на котором реализован воркер.

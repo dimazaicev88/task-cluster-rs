@@ -1,0 +1,24 @@
+# Конфигурация воркера. Путь к файлу передаётся первым аргументом
+# командной строки; по умолчанию читается `config.toml` из текущей
+# директории.
+
+# Адрес NATS.
+nats_url = "nats://127.0.0.1:4222"
+
+# Очередь, которую обслуживает воркер (один токен NATS-субжекта).
+queue = "default"
+
+# Число одновременно выполняемых задач.
+concurrency = 1
+
+# Идентификатор воркера; по умолчанию — hostname контейнера.
+# worker_id = "worker-lxc-001"
+
+# Стрим и durable-консьюмер; по умолчанию "JOBS" и "WORKERS_<QUEUE>".
+# stream = "JOBS"
+# consumer = "WORKERS_DEFAULT"
+
+# ack_wait = "60s"
+# heartbeat_interval = "5s"
+# shutdown_timeout = "30s"
+# log_format = "json"

@@ -1,0 +1,4 @@
+nats_url = "nats://nats:4222"
+queue = "default"
+concurrency = 4
+log_format = "json"

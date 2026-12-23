@@ -1,4 +1,4 @@
-use crate::config::{QueueConfig, ServerConfig};
+use crate::config::ServerConfig;
 use async_nats::jetstream::consumer::{AckPolicy, PullConsumer, pull};
 use async_nats::jetstream::stream::{
     Config as StreamConfig, DiscardPolicy, RetentionPolicy, StorageType,
@@ -8,26 +8,24 @@ use std::error::Error;
 use std::time::Duration;
 
 const ACK_WAIT: Duration = Duration::from_secs(60);
-const MAX_DELIVER: i64 = 5;
 const EVENTS_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const DLQ_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 type AnyError = Box<dyn Error + Send + Sync>;
 
 /// Подключается к NATS и создаёт (идемпотентно) все необходимые
-/// ресурсы JetStream: стримы `JOBS`, `TASK_EVENTS`, `JOBS_DLQ`,
-/// консьюмеры воркеров для каждой очереди из конфига и консьюмер
-/// проектора событий.
+/// ресурсы JetStream: стримы `JOBS`, `TASK_EVENTS`, `JOBS_DLQ` и
+/// консьюмер проектора событий. Консьюмеры очередей создают сами
+/// воркеры при подключении, исходя из своего `config.toml`.
 pub async fn connect_and_provision(config: &ServerConfig) -> Result<Context, AnyError> {
-    let queues = config.validate_for_provision()?;
+    config.validate_for_provision()?;
     let client = async_nats::connect(&config.nats_url).await?;
     let js = jetstream::new(client);
 
-    let jobs = js
-        .get_or_create_stream(jobs_stream_config(
-            config.nats_replicas,
-            config.nats_jobs_max_bytes,
-        ))
-        .await?;
+    js.get_or_create_stream(jobs_stream_config(
+        config.nats_replicas,
+        config.nats_jobs_max_bytes,
+    ))
+    .await?;
 
     js.get_or_create_stream(limits_stream_config(
         "TASK_EVENTS",
@@ -44,14 +42,6 @@ pub async fn connect_and_provision(config: &ServerConfig) -> Result<Context, Any
         DLQ_MAX_AGE,
     ))
     .await?;
-
-    for queue in &queues {
-        let consumer_name = worker_consumer_name(&queue.name);
-        let consumer_config = worker_consumer_config(queue)?;
-        let _: PullConsumer = jobs
-            .get_or_create_consumer(&consumer_name, consumer_config)
-            .await?;
-    }
 
     let events = js.get_stream("TASK_EVENTS").await?;
     let _: PullConsumer = events
@@ -97,27 +87,6 @@ fn limits_stream_config(
     }
 }
 
-/// Имя durable-консьюмера воркеров для очереди (например, `WORKERS_DEFAULT`).
-fn worker_consumer_name(queue: &str) -> String {
-    format!("WORKERS_{}", queue.to_uppercase())
-}
-
-/// Конфигурация pull-консьюмера воркеров: явное подтверждение,
-/// до 5 попыток доставки, лимиты по ёмкости очереди.
-fn worker_consumer_config(queue: &QueueConfig) -> Result<pull::Config, String> {
-    let limit = queue.consumer_limit()?;
-    Ok(pull::Config {
-        durable_name: Some(worker_consumer_name(&queue.name)),
-        filter_subject: format!("jobs.submit.{}", queue.name),
-        ack_policy: AckPolicy::Explicit,
-        ack_wait: ACK_WAIT,
-        max_deliver: MAX_DELIVER,
-        max_ack_pending: limit,
-        max_waiting: limit,
-        ..Default::default()
-    })
-}
-
 /// Конфигурация durable-консьюмера проектора событий:
 /// безлимитные повторные доставки (`max_deliver = -1`), чтобы
 /// события не терялись при временных ошибках БД.
@@ -159,23 +128,6 @@ mod tests {
         let dlq = limits_stream_config("JOBS_DLQ", "jobs.dlq.>", 1, DLQ_MAX_AGE);
         assert_eq!(dlq.max_age, Duration::from_secs(2_592_000));
         assert_eq!(dlq.num_replicas, 1);
-    }
-
-    #[test]
-    fn configures_worker_consumer_from_queue_capacity() {
-        let config = worker_consumer_config(&QueueConfig {
-            name: "default".into(),
-            total_capacity: 2000,
-        })
-        .unwrap();
-
-        assert_eq!(config.durable_name.as_deref(), Some("WORKERS_DEFAULT"));
-        assert_eq!(config.filter_subject, "jobs.submit.default");
-        assert_eq!(config.ack_policy, AckPolicy::Explicit);
-        assert_eq!(config.ack_wait, Duration::from_secs(60));
-        assert_eq!(config.max_deliver, 5);
-        assert_eq!(config.max_ack_pending, 3000);
-        assert_eq!(config.max_waiting, 3000);
     }
 
     #[test]

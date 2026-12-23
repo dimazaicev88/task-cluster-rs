@@ -41,7 +41,6 @@ services:
       NATS_URL: nats://nats:4222
       NATS_REPLICAS: "1"
       NATS_JOBS_MAX_BYTES: "1073741824"
-      PROVISION_QUEUES: "default:2000"
       LOG_FORMAT: json
     depends_on:
       nats:
@@ -93,14 +92,9 @@ services:
       dockerfile: deploy/rust.Dockerfile
       args:
         PACKAGE: rust-worker
-    environment:
-      NATS_URL: nats://nats:4222
-      WORKER_ID: rust-worker-001
-      WORKER_QUEUE: default
-      WORKER_STREAM: JOBS
-      WORKER_CONSUMER: WORKERS_DEFAULT
-      WORKER_CONCURRENCY: "4"
-      LOG_FORMAT: json
+    command: ["/etc/worker/config.toml"]
+    volumes:
+      - ./rust-worker.config.toml:/etc/worker/config.toml:ro
     depends_on:
       provision:
         condition: service_completed_successfully

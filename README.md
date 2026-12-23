@@ -35,10 +35,16 @@ gofmt -l go/
 docker compose -f deploy/docker-compose.yaml up --build
 ```
 
-`PROVISION_QUEUES` задаёт очереди и суммарную concurrency их воркеров через запятую,
-например `default:2000,critical:500`. Размер `JOBS` ограничивается через
+Одноразовый `provision` создаёт в NATS стримы `JOBS`, `TASK_EVENTS`, `JOBS_DLQ` и
+консьюмер проектора событий. Размер `JOBS` ограничивается через
 `NATS_JOBS_MAX_BYTES` (`-1` — без ограничения). Миграции из `migrations/` применяются
 при первом запуске PostgreSQL.
+
+Воркер читает настройки из TOML-файла (в compose —
+[deploy/rust-worker.config.toml](deploy/rust-worker.config.toml), монтируется в
+контейнер): очередь, concurrency и остальные параметры. Durable-консьюмер очереди
+воркер создаёт сам при подключении, лимиты рассчитываются от его concurrency.
+Пример файла со всеми опциями — [examples/rust-worker/config.toml](examples/rust-worker/config.toml).
 
 Поднимаются NATS (с JetStream), PostgreSQL, одноразовый `provision`,
 `server` и один экземпляр `rust-worker`. Масштабирование воркеров:

@@ -17,6 +17,7 @@ pub struct WorkerRegistry {
 }
 
 impl WorkerRegistry {
+    
     /// Сохраняет свежий heartbeat воркера (перезаписывает предыдущий).
     pub async fn record(&self, heartbeat: WorkerHeartbeat) {
         self.workers

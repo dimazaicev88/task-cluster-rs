@@ -49,7 +49,6 @@ async fn stage4_end_to_end() {
         database_url: database_url.clone(),
         nats_replicas: 1,
         nats_jobs_max_bytes: -1,
-        provision_queues: "default:20".into(),
         shutdown_timeout: common::duration::EnvDuration(Duration::from_secs(5)),
         log_format: "json".into(),
     };

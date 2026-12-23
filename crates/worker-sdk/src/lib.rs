@@ -42,6 +42,9 @@ pub async fn run(config: WorkerConfig) -> Result<(), AnyError> {
 
     let stream = js.get_stream(&config.stream).await?;
 
+    // Лимиты консьюмера рассчитываются от concurrency воркера (plan.md, раздел 12).
+    let consumer_limit = config.consumer_limit().map_err(AnyError::from)?;
+
     let consumer: PullConsumer = stream
         .get_or_create_consumer(
             config.consumer.as_str(),
@@ -51,10 +54,8 @@ pub async fn run(config: WorkerConfig) -> Result<(), AnyError> {
                 ack_policy: AckPolicy::Explicit,
                 ack_wait: config.ack_wait.0,
                 max_deliver: MAX_DELIVER,
-
-                // Значения должны покрывать общий параллелизм пула воркеров очереди.
-                max_ack_pending: 5_000,
-                max_waiting: 5_000,
+                max_ack_pending: consumer_limit,
+                max_waiting: consumer_limit,
 
                 ..Default::default()
             },
