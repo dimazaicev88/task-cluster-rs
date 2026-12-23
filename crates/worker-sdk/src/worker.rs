@@ -2,7 +2,7 @@ use crate::AnyError;
 use crate::cancellation::CancellationRegistry;
 use crate::config::{QueueConfig, WorkerConfig};
 use crate::events::{EventMetadata, publish_event};
-use crate::executor::{ExecutionEnvironment, process_message};
+use crate::executor::{ExecutionEnvironment, MAX_DELIVER, process_message};
 use crate::handler::{SharedHandler, TaskHandler};
 use crate::heartbeat::{self, HeartbeatQueue};
 use async_nats::Subscriber;
@@ -18,8 +18,6 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
-
-const MAX_DELIVER: i64 = 5;
 
 pub struct Worker {
     config: WorkerConfig,
@@ -74,7 +72,7 @@ impl Worker {
         external_shutdown: Option<CancellationToken>,
     ) -> Result<(), AnyError> {
         self.validate()?;
-        let client = async_nats::connect(self.config.nats_url.as_str()).await?;
+        let client = common::nats::connect(self.config.nats_url.as_str()).await?;
         let jetstream = jetstream::new(client.clone());
         let instance_id = Uuid::now_v7();
         let shutdown = CancellationToken::new();
@@ -153,9 +151,7 @@ impl Worker {
         cancellations.cancel_all();
         let drain = async {
             while let Some(completed) = queue_tasks.join_next().await {
-                if let Err(error) = queue_completion_error(Some(completed)) {
-                    tracing::error!(error = %error, "queue processing failed");
-                }
+                log_task_completion(Some(completed));
             }
         };
 
@@ -186,63 +182,94 @@ async fn run_queue(
     shutdown: CancellationToken,
     shutdown_timeout: std::time::Duration,
 ) -> Result<(), AnyError> {
-    let stream = jetstream.get_stream(&stream_name).await?;
     let consumer_limit = queue.consumer_limit().map_err(AnyError::from)?;
     let consumer_name = queue.consumer_name();
-    let consumer: PullConsumer = stream
-        .get_or_create_consumer(
-            consumer_name.as_str(),
-            pull::Config {
-                durable_name: Some(consumer_name.clone()),
-                filter_subject: format!("jobs.submit.{}", queue.queue),
-                ack_policy: AckPolicy::Explicit,
-                ack_wait,
-                max_deliver: MAX_DELIVER,
-                max_ack_pending: consumer_limit,
-                max_waiting: consumer_limit,
-                ..Default::default()
-            },
-        )
-        .await?;
-
-    let mut messages = consumer
-        .stream()
-        .max_messages_per_batch(1)
-        .messages()
-        .await?;
-
     let mut tasks = JoinSet::new();
+    let mut reconnect_attempt = 0usize;
 
     loop {
-        tokio::select! {
-            _ = shutdown.cancelled() => break,
-            completed = tasks.join_next(), if !tasks.is_empty() => {
-                log_task_completion(completed);
+        if shutdown.is_cancelled() {
+            break;
+        }
+        let session: Result<_, AnyError> = async {
+            let stream = jetstream.get_stream(&stream_name).await?;
+            let consumer: PullConsumer = stream
+                .get_or_create_consumer(
+                    consumer_name.as_str(),
+                    pull::Config {
+                        durable_name: Some(consumer_name.clone()),
+                        filter_subject: format!("jobs.submit.{}", queue.queue),
+                        ack_policy: AckPolicy::Explicit,
+                        ack_wait,
+                        max_deliver: i64::from(MAX_DELIVER),
+                        max_ack_pending: consumer_limit,
+                        max_waiting: consumer_limit,
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            Ok(consumer
+                .stream()
+                .max_messages_per_batch(1)
+                .messages()
+                .await?)
+        }
+        .await;
+        let mut messages = match session {
+            Ok(messages) => {
+                reconnect_attempt = 0;
+                messages
             }
-            permit = semaphore.clone().acquire_owned() => {
-                let permit = permit?;
-                tokio::select! {
-                    _ = shutdown.cancelled() => {
-                        drop(permit);
-                        break;
-                    }
-                    message = messages.next() => {
-                        let Some(message) = message else {
-                            return Err(std::io::Error::other(format!(
-                                "message stream ended for queue {}",
-                                queue.queue
-                            )).into());
-                        };
-                        let message = message?;
-                        let environment = environment.clone();
-                        tasks.spawn(async move {
-                            let _permit = permit;
-                            process_message(message, environment).await
-                        });
+            Err(error) => {
+                tracing::warn!(queue = %queue.queue, error = %error, "failed to open JetStream consumer; retrying");
+                if wait_for_reconnect(&shutdown, reconnect_attempt).await {
+                    break;
+                }
+                reconnect_attempt = reconnect_attempt.saturating_add(1);
+                continue;
+            }
+        };
+
+        let reconnect = loop {
+            tokio::select! {
+                _ = shutdown.cancelled() => break false,
+                completed = tasks.join_next(), if !tasks.is_empty() => {
+                    log_task_completion(completed);
+                }
+                permit = semaphore.clone().acquire_owned() => {
+                    let permit = permit?;
+                    tokio::select! {
+                        _ = shutdown.cancelled() => {
+                            drop(permit);
+                            break false;
+                        }
+                        message = messages.next() => {
+                            match message {
+                                Some(Ok(message)) => {
+                                    let environment = environment.clone();
+                                    tasks.spawn(async move {
+                                        let _permit = permit;
+                                        process_message(message, environment).await
+                                    });
+                                }
+                                Some(Err(error)) => {
+                                    tracing::warn!(queue = %queue.queue, error = %error, "JetStream message stream failed; reconnecting");
+                                    break true;
+                                }
+                                None => break true,
+                            }
+                        }
                     }
                 }
             }
+        };
+        if !reconnect {
+            break;
         }
+        if wait_for_reconnect(&shutdown, reconnect_attempt).await {
+            break;
+        }
+        reconnect_attempt = reconnect_attempt.saturating_add(1);
     }
 
     let drain = async {
@@ -255,6 +282,18 @@ async fn run_queue(
         tracing::warn!(queue = %queue.queue, "queue task drain timed out; tasks left unacknowledged");
     }
     Ok(())
+}
+
+async fn wait_for_reconnect(shutdown: &CancellationToken, attempt: usize) -> bool {
+    let delay = common::backoff::exponential(
+        attempt,
+        std::time::Duration::from_millis(100),
+        std::time::Duration::from_secs(5),
+    );
+    tokio::select! {
+        _ = shutdown.cancelled() => true,
+        _ = tokio::time::sleep(delay) => false,
+    }
 }
 
 fn log_task_completion(completed: Option<Result<Result<(), AnyError>, tokio::task::JoinError>>) {
@@ -271,7 +310,7 @@ fn queue_completion_error(
     completed: Option<Result<Result<(), AnyError>, tokio::task::JoinError>>,
 ) -> Result<(), AnyError> {
     match completed {
-        Some(Ok(Ok(()))) => Err(std::io::Error::other("queue pull loop stopped").into()),
+        Some(Ok(Ok(()))) => Ok(()),
         Some(Ok(Err(error))) => Err(error),
         Some(Err(error)) => Err(error.into()),
         None => Err(std::io::Error::other("all queue pull loops stopped").into()),

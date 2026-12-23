@@ -1,6 +1,6 @@
 use crate::domain::{
-    AppError, AppResult, WorkerList, WorkerStatus, WorkerUpdateRequest, WorkerUpdateResult,
-    is_valid_queue,
+    AppError, AppResult, WorkerList, WorkerState, WorkerStatus, WorkerUpdateRequest,
+    WorkerUpdateResult, is_valid_queue,
 };
 use crate::state::AppState;
 use contracts::protocol::{SCHEMA_VERSION, WorkerLanguage, WorkerUpdate};
@@ -72,17 +72,21 @@ pub async fn update(
         .unwrap_or_else(|| "workers.update".into());
     state
         .nats
-        .publish(subject, serde_json::to_vec(&command)?.into())
+        .publish(subject.clone(), serde_json::to_vec(&command)?.into())
         .await
         .map_err(|error| AppError::Internal(error.to_string()))?;
+    tracing::info!(subject = %subject, target_version = %command.version, "worker update command published");
     state.workers.set_rollout(request).await;
 
     Ok(targets
         .into_iter()
-        .map(|worker| WorkerUpdateResult {
-            worker_id: worker.worker_id,
-            accepted: true,
-            error: None,
+        .map(|worker| {
+            let online = worker.status == WorkerState::Online;
+            WorkerUpdateResult {
+                worker_id: worker.worker_id,
+                accepted: online,
+                error: (!online).then(|| "worker is offline; update command is best-effort".into()),
+            }
         })
         .collect())
 }

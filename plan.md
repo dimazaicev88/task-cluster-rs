@@ -641,6 +641,15 @@ POST /v1/tasks/{task_id}/cancel
 
 Отмена pending-задачи в этой версии не реализуется.
 
+### Восстановление задачи из DLQ
+
+```http
+POST /v1/tasks/{task_id}/requeue
+Idempotency-Key: required-requeue-operation-key
+```
+
+Операция доступна для `failed`/`archived` задачи. Сервер находит исходный envelope в `JOBS_DLQ`, в одной транзакции переводит задачу в `pending`, очищает результат и ошибку, пишет audit-событие `task.requeued` и добавляет повторную публикацию в `outbox`. Повтор с тем же ключом возвращает текущее состояние без новой публикации. `Task-Attempt-Offset` сохраняет монотонность номеров попыток после перезапуска доставки.
+
 ### Воркеры
 
 ```http
@@ -782,7 +791,7 @@ $JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.JOBS.<consumer>
 - невалидные задачи;
 - сообщения без зарегистрированного обработчика.
 
-Перед `Term` сообщение должно быть успешно сохранено в DLQ.
+Перед `Term` сообщение должно быть успешно сохранено в DLQ. При исчерпании доставок DLQ Manager дополнительно публикует `task.failed`; manual requeue выполняется через `POST /v1/tasks/{task_id}/requeue` с обязательным `Idempotency-Key`, audit-событием и transactional outbox.
 
 ---
 

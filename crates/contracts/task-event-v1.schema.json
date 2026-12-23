@@ -26,7 +26,8 @@
         "task.retrying",
         "task.succeeded",
         "task.failed",
-        "task.cancel_signal_received"
+        "task.cancel_signal_received",
+        "task.requeued"
       ]
     },
     "worker_id": { "type": "string", "minLength": 1 },

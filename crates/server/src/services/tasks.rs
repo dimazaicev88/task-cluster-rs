@@ -63,6 +63,34 @@ pub async fn cancel(state: &AppState, task_id: &str) -> AppResult<TaskAccepted> 
     })
 }
 
+pub async fn requeue(
+    state: &AppState,
+    task_id: &str,
+    requeue_key: &str,
+) -> AppResult<TaskAccepted> {
+    if requeue_key.trim().is_empty() {
+        return Err(AppError::Invalid(
+            "Idempotency-Key is required for requeue".into(),
+        ));
+    }
+    let task_id = parse_task_id(task_id)?;
+    if let Some(existing) = tasks::get_requeued_task(&state.pool, task_id, requeue_key).await? {
+        return Ok(existing);
+    }
+    let record = tasks::get_task_record(&state.pool, task_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("task not found".into()))?;
+    if !matches!(record.status.as_str(), "failed" | "archived") {
+        return Err(AppError::Conflict(
+            "only failed or archived tasks can be requeued".into(),
+        ));
+    }
+    let payload = crate::services::dlq::find_task_message(state, &record.queue, task_id).await?;
+    let accepted = tasks::requeue_task(&state.pool, task_id, requeue_key, payload).await?;
+    state.metrics.increment(crate::metrics::Metric::DlqEvents);
+    Ok(accepted)
+}
+
 /// Парсит строковый идентификатор задачи в UUID.
 pub fn parse_task_id(task_id: &str) -> AppResult<Uuid> {
     Uuid::parse_str(task_id).map_err(|_| AppError::Invalid("invalid task id".into()))

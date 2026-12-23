@@ -2,7 +2,7 @@
 // versions:
 // - protoc-gen-go-grpc v1.6.1
 // - protoc             v3.21.12
-// source: task_service.proto
+// source: taskcluster/v1/task_service.proto
 
 package taskclusterv1
 
@@ -273,5 +273,5 @@ var TaskService_ServiceDesc = grpc.ServiceDesc{
 			ServerStreams: true,
 		},
 	},
-	Metadata: "task_service.proto",
+	Metadata: "taskcluster/v1/task_service.proto",
 }

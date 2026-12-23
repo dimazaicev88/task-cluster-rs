@@ -39,6 +39,7 @@ pub fn router() -> Router<AppState> {
         .route("/v1/tasks", post(create).get(list))
         .route("/v1/tasks/{task_id}", get(get_task))
         .route("/v1/tasks/{task_id}/cancel", post(cancel))
+        .route("/v1/tasks/{task_id}/requeue", post(requeue))
 }
 
 /// POST /v1/tasks — ставит задачу в очередь.
@@ -112,5 +113,20 @@ async fn cancel(
     tasks::cancel(&state, &task_id)
         .await
         .map(|_| StatusCode::ACCEPTED)
+        .map_err(error_response)
+}
+
+async fn requeue(
+    State(state): State<AppState>,
+    Path(task_id): Path<String>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, impl IntoResponse> {
+    let requeue_key = headers
+        .get("Idempotency-Key")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    tasks::requeue(&state, &task_id, requeue_key)
+        .await
+        .map(|accepted| (StatusCode::ACCEPTED, Json(accepted)))
         .map_err(error_response)
 }

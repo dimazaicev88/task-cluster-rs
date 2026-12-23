@@ -218,6 +218,119 @@ fn decode_cursor(value: &str) -> AppResult<DecodedCursor> {
     })
 }
 
+pub async fn get_requeued_task(
+    pool: &PgPool,
+    task_id: Uuid,
+    requeue_key: &str,
+) -> AppResult<Option<TaskAccepted>> {
+    let record = sqlx::query_as::<_, TaskRecord>(
+        "SELECT t.* FROM tasks t
+         JOIN task_events e ON e.task_id = t.id
+         WHERE t.id = $1 AND e.event_type = 'task.requeued'
+           AND e.payload ->> 'requeue_key' = $2",
+    )
+    .bind(task_id)
+    .bind(requeue_key)
+    .fetch_optional(pool)
+    .await?;
+    record
+        .map(|record| {
+            Ok(TaskAccepted {
+                task_id: record.id.to_string(),
+                status: TaskState::parse(&record.status)?,
+            })
+        })
+        .transpose()
+}
+
+pub async fn requeue_task(
+    pool: &PgPool,
+    task_id: Uuid,
+    requeue_key: &str,
+    payload: Vec<u8>,
+) -> AppResult<TaskAccepted> {
+    let result = async {
+        let mut tx = pool.begin().await?;
+        let record =
+            sqlx::query_as::<_, TaskRecord>("SELECT * FROM tasks WHERE id = $1 FOR UPDATE")
+                .bind(task_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or_else(|| AppError::NotFound("task not found".into()))?;
+        let status = TaskState::parse(&record.status)?;
+        if !matches!(status, TaskState::Failed | TaskState::Archived) {
+            return Err(AppError::Conflict(
+                "only failed or archived tasks can be requeued".into(),
+            ));
+        }
+        let envelope = serde_json::from_slice::<TaskEnvelope>(&payload)
+            .map_err(|_| AppError::Invalid("DLQ message is not a valid task".into()))?;
+        if envelope.id != task_id.to_string() {
+            return Err(AppError::Invalid("DLQ message task_id mismatch".into()));
+        }
+
+        let event_id = Uuid::now_v7();
+        let message_id = format!("requeue:{task_id}:{event_id}");
+        let occurred_at = OffsetDateTime::now_utc();
+        sqlx::query(
+            "UPDATE tasks
+             SET status = 'pending', result = NULL, last_error = NULL,
+                 worker_id = NULL, started_at = NULL, finished_at = NULL, updated_at = now()
+             WHERE id = $1",
+        )
+        .bind(task_id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO task_events
+             (event_id, task_id, event_type, worker_id, instance_id, attempt, payload, occurred_at)
+             VALUES ($1, $2, 'task.requeued', 'server', NULL, $3, $4, $5)",
+        )
+        .bind(event_id)
+        .bind(task_id)
+        .bind(record.attempts.max(1))
+        .bind(json!({
+            "requeue_key": requeue_key,
+            "dlq_subject": format!("jobs.dlq.{}", record.queue),
+            "nats_msg_id": message_id,
+        }))
+        .bind(occurred_at)
+        .execute(&mut *tx)
+        .await?;
+
+        let headers = json!({
+            "Content-Type": "application/json",
+            "Nats-Msg-Id": message_id,
+            "Task-Schema-Version": SCHEMA_VERSION.to_string(),
+            "Task-Attempt-Offset": record.attempts.max(0).to_string(),
+        });
+        sqlx::query(
+            "INSERT INTO outbox (id, task_id, subject, payload, headers)
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(task_id)
+        .bind(format!("jobs.submit.{}", record.queue))
+        .bind(payload)
+        .bind(headers)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(TaskAccepted {
+            task_id: task_id.to_string(),
+            status: TaskState::Pending,
+        })
+    }
+    .await;
+
+    if result.is_err()
+        && let Some(existing) = get_requeued_task(pool, task_id, requeue_key).await?
+    {
+        return Ok(existing);
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -57,4 +57,5 @@ fn grpc_status_codes_match_go() {
     assert_eq!(Code::FailedPrecondition as i32, 9);
     assert_eq!(Code::Unavailable as i32, 14);
     assert_eq!(TaskState::Pending as i32, 1);
+    assert_eq!(TaskEventType::Requeued as i32, 7);
 }

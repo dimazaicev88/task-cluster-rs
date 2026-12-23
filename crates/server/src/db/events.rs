@@ -134,7 +134,8 @@ async fn apply_transition(
     let task_id = task.id;
     match event.event_type {
         ProtocolEventType::Started
-            if matches!(current_status, TaskState::Pending | TaskState::Retry) =>
+            if matches!(current_status, TaskState::Pending | TaskState::Retry)
+                && event.attempt > task.attempts.max(0) as u32 =>
         {
             sqlx::query(
                 "UPDATE tasks
@@ -181,14 +182,22 @@ async fn apply_transition(
             .execute(&mut **tx)
             .await?;
         }
-        ProtocolEventType::Failed if current_status == TaskState::Running => {
+        ProtocolEventType::Failed
+            if matches!(
+                current_status,
+                TaskState::Pending | TaskState::Running | TaskState::Retry
+            ) =>
+        {
             sqlx::query(
                 "UPDATE tasks
-                 SET status = 'failed', last_error = $2, finished_at = now(), updated_at = now()
+                 SET status = 'failed', last_error = $2, finished_at = now(), updated_at = now(),
+                     attempts = GREATEST(attempts, $3), worker_id = $4
                  WHERE id = $1",
             )
             .bind(task_id)
             .bind(event_error(event))
+            .bind(event.attempt as i32)
+            .bind(&event.worker_id)
             .execute(&mut **tx)
             .await?;
         }
@@ -267,6 +276,7 @@ fn event_type_name(event_type: &ProtocolEventType) -> &'static str {
         ProtocolEventType::Succeeded => "task.succeeded",
         ProtocolEventType::Failed => "task.failed",
         ProtocolEventType::CancelSignalReceived => "task.cancel_signal_received",
+        ProtocolEventType::Requeued => "task.requeued",
     }
 }
 
@@ -280,6 +290,7 @@ fn event_type_to_grpc(value: &str) -> i32 {
         "task.succeeded" => GrpcTaskEventType::Succeeded as i32,
         "task.failed" => GrpcTaskEventType::Failed as i32,
         "task.cancel_signal_received" => GrpcTaskEventType::CancelSignalReceived as i32,
+        "task.requeued" => GrpcTaskEventType::Requeued as i32,
         _ => GrpcTaskEventType::Unspecified as i32,
     }
 }
@@ -301,5 +312,6 @@ mod tests {
         assert_eq!(event_type_to_grpc("task.started"), 1);
         assert_eq!(event_type_to_grpc("task.succeeded"), 4);
         assert_eq!(event_type_to_grpc("task.cancel_signal_received"), 6);
+        assert_eq!(event_type_to_grpc("task.requeued"), 7);
     }
 }

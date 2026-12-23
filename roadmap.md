@@ -90,23 +90,23 @@ gofmt -l go/
 
 ## Этап 5. Rust SDK
 
-- [ ] `TaskClient` для enqueue/wait и `TaskInspector` для get/list/cancel через gRPC: auth metadata, idempotency key, typed errors, безопасный retry, `Watch` вместо polling
-- [ ] Публичный API `Worker::new(WorkerConfig { ... }).handler(...).run()` (раздел 10 plan.md), валидация конфигурации
-- [ ] Воркер может получать задачи из разных очередей; конкурентность задаётся отдельно для каждой очереди
-- [ ] Pull-цикл: захват `Semaphore` до получения задачи, batch 1 для долгих blocking-задач
-- [ ] Runtime: 1–2 async thread, `max_blocking_threads = concurrency`, обработчики только через `spawn_blocking`
-- [ ] Трейт `TaskHandler`, `TaskContext` (`CancellationToken`, `task_id`, `attempt`, `trace_id`, `is_cancelled()`)
-- [ ] `TaskError`: `Cancelled` / `Temporary` / `Permanent`, перехват panic через `JoinError` → `Temporary`
-- [ ] Маппинг результатов: `Ok` → `task.succeeded` + `Ack`; `Temporary`/`Cancelled`/panic → `task.retrying` + `Nak(delay)`; `Permanent` → `task.failed` + DLQ + `Term`
-- [ ] `Progress` каждые 20 секунд, независимо от блокирующего обработчика
-- [ ] Cancellation registry с `execution_id`, подписка на `tasks.cancel`, событие `task.cancel_signal_received`
-- [ ] При отмене не делать немедленный `Nak`: дождаться выхода обработчика, продолжая `Progress`
-- [ ] Heartbeat: сразу при старте, далее каждые 5 секунд с jitter
-- [ ] Публикация событий в `tasks.events.<task_id>` с `Nats-Msg-Id: <event_id>`
-- [ ] Graceful shutdown по `SIGTERM`/`SIGINT` (раздел 13 plan.md)
-- [ ] Поле `version` в heartbeat (версия бинарника из сборки или `WORKER_VERSION`)
-- [ ] Подписка на `workers.update` и `workers.update.<worker_id>`: приём команды обновления, проверка фильтров queue/language, пропуск, если версия уже целевая, graceful shutdown под обновление (замена бинарника — Этап 8)
-- [ ] Пример `examples/rust-worker`: приложение создаёт producer и воркера с собственным `kind`
+- [x] `TaskClient` для enqueue/wait и `TaskInspector` для get/list/cancel через gRPC: auth metadata, idempotency key, typed errors, безопасный retry, `Watch` вместо polling
+- [x] Публичный API `Worker::new(WorkerConfig { ... }).handler(...).run()` (раздел 10 plan.md), валидация конфигурации
+- [x] Воркер может получать задачи из разных очередей; конкурентность задаётся отдельно для каждой очереди
+- [x] Pull-цикл: захват `Semaphore` до получения задачи, batch 1 для долгих blocking-задач
+- [x] Runtime: 1–2 async thread, `max_blocking_threads = concurrency`, обработчики только через `spawn_blocking`
+- [x] Трейт `TaskHandler`, `TaskContext` (`CancellationToken`, `task_id`, `attempt`, `trace_id`, `is_cancelled()`)
+- [x] `TaskError`: `Cancelled` / `Temporary` / `Permanent`, перехват panic через `JoinError` → `Temporary`
+- [x] Маппинг результатов: `Ok` → `task.succeeded` + `Ack`; `Temporary`/`Cancelled`/panic → `task.retrying` + `Nak(delay)`; `Permanent` → `task.failed` + DLQ + `Term`
+- [x] `Progress` каждые 20 секунд, независимо от блокирующего обработчика
+- [x] Cancellation registry с `execution_id`, подписка на `tasks.cancel`, событие `task.cancel_signal_received`
+- [x] При отмене не делать немедленный `Nak`: дождаться выхода обработчика, продолжая `Progress`
+- [x] Heartbeat: сразу при старте, далее каждые 5 секунд с jitter
+- [x] Публикация событий в `tasks.events.<task_id>` с `Nats-Msg-Id: <event_id>`
+- [x] Graceful shutdown по `SIGTERM`/`SIGINT` (раздел 13 plan.md)
+- [x] Поле `version` в heartbeat (версия бинарника из сборки или `WORKER_VERSION`)
+- [x] Подписка на `workers.update` и `workers.update.<worker_id>`: приём команды обновления, проверка фильтров queue/language, пропуск, если версия уже целевая, graceful shutdown под обновление (замена бинарника — Этап 8)
+- [x] Пример `examples/rust-worker`: приложение создаёт producer и воркера с собственным `kind`
 
 Проверка: интеграционные тесты 3, 10, 11, 12, 14, 16, 35 из раздела 16 plan.md.
 
@@ -127,13 +127,13 @@ gofmt -l go/
 
 ## Этап 7. Надёжность
 
-- [ ] Retry с задержкой и backoff
-- [ ] DLQ Manager: постоянные ошибки, исчерпание `max_deliver`, невалидные задачи, задачи без обработчика; сохранение в `JOBS_DLQ` до `Term`
-- [ ] Идемпотентность API и Event Projector
-- [ ] Reconnect и backoff для NATS-клиентов
-- [ ] Manual requeue из DLQ после устранения постоянной ошибки, с audit-событием и идемпотентной повторной публикацией
-- [ ] Reliability-тесты (раздел 16 plan.md): убийство воркера до `Ack` / после side effect / после публикации результата, перезапуск сервера с непустым outbox, перезапуск NATS-ноды, разрыв соединения воркера, завершение 10% воркеров, гонка отмены с успешным завершением
-- [ ] Тесты обновления воркеров: обновление одного воркера, массовое обновление с фильтром queue/language, offline-воркер пропускает команду (best-effort), повторная команда с той же версией не вызывает лишний перезапуск
+- [x] Retry с задержкой и backoff
+- [x] DLQ Manager: постоянные ошибки, исчерпание `max_deliver`, невалидные задачи, задачи без обработчика; сохранение в `JOBS_DLQ` до `Term`
+- [x] Идемпотентность API и Event Projector
+- [x] Reconnect и backoff для NATS-клиентов
+- [x] Manual requeue из DLQ после устранения постоянной ошибки, с audit-событием и идемпотентной повторной публикацией
+- [x] Reliability-тесты (раздел 16 plan.md): убийство воркера до `Ack` / после side effect / после публикации результата, перезапуск сервера с непустым outbox, перезапуск NATS-ноды, разрыв соединения воркера, завершение 10% воркеров, гонка отмены с успешным завершением
+- [x] Тесты обновления воркеров: обновление одного воркера, массовое обновление с фильтром queue/language, offline-воркер пропускает команду (best-effort), повторная команда с той же версией не вызывает лишний перезапуск
 
 Проверка: все reliability-тесты зелёные; критерий — отсутствие потерянных принятых задач (повторная доставка допускается).
 

@@ -7,6 +7,7 @@ use async_nats::jetstream::AckKind;
 use async_nats::jetstream::consumer::PullConsumer;
 use contracts::protocol::{SCHEMA_VERSION, TaskEvent, TaskEventType};
 use futures_util::StreamExt;
+use std::time::Duration;
 
 /// Основной цикл проектора событий: читает `TaskEvent` из стрима
 /// `TASK_EVENTS` и проецирует их на состояние задач в PostgreSQL.
@@ -26,6 +27,7 @@ pub async fn run(state: AppState) -> AppResult<()> {
         .messages()
         .await?;
 
+    let mut failure_attempt = 0usize;
     while let Some(message) = messages.next().await {
         let message = message.map_err(|error| AppError::Internal(error.to_string()))?;
         let event = match serde_json::from_slice::<TaskEvent>(&message.payload) {
@@ -43,6 +45,7 @@ pub async fn run(state: AppState) -> AppResult<()> {
 
         match events::project_event(&state.pool, &event).await {
             Ok(outcome) => {
+                failure_attempt = 0;
                 if outcome != ProjectOutcome::Duplicate {
                     record_metrics(&state, &event);
                 }
@@ -58,7 +61,13 @@ pub async fn run(state: AppState) -> AppResult<()> {
             }
             Err(error) => {
                 tracing::error!(error = %error, event_id = %event.event_id, "event projection failed");
-                message.ack_with(AckKind::Nak(None)).await?;
+                let delay = common::backoff::exponential(
+                    failure_attempt,
+                    Duration::from_millis(100),
+                    Duration::from_secs(5),
+                );
+                failure_attempt = failure_attempt.saturating_add(1);
+                message.ack_with(AckKind::Nak(Some(delay))).await?;
             }
         }
     }
@@ -93,6 +102,7 @@ fn record_metrics(state: &AppState, event: &TaskEvent) {
         TaskEventType::CancelSignalReceived => {
             state.metrics.increment(Metric::CancelSignalsReceived)
         }
+        TaskEventType::Requeued => state.metrics.increment(Metric::DlqEvents),
         _ => {}
     }
     if event.attempt > 1 {

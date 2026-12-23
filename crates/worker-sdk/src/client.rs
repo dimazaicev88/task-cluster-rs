@@ -279,7 +279,10 @@ impl TaskClient {
                         Some(watch_response::Message::Event(event)) => {
                             resume_after_event_id = Some(event.event_id);
                             if is_terminal_event(event.event_type) {
-                                return get_with_connection(&self.connection, task_id).await;
+                                let status = get_with_connection(&self.connection, task_id).await?;
+                                if is_terminal(status.status) {
+                                    return Ok(status);
+                                }
                             }
                         }
                         _ => {}

@@ -33,7 +33,7 @@ tonic-prost = "0.14.11"
 tonic-prost-build = "0.14.11"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
-uuid = { version = "1", features = ["serde", "v7"] }
+uuid = { version = "1", features = ["serde", "v5", "v7"] }
 worker-sdk = { path = "crates/worker-sdk" }
 common = { path = "crates/common" }
 contracts = { path = "crates/contracts" }

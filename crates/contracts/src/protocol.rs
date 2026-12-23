@@ -89,6 +89,10 @@ pub enum TaskEventType {
     /// Воркер получил сигнал отмены задачи.
     #[serde(rename = "task.cancel_signal_received")]
     CancelSignalReceived,
+
+    /// Оператор восстановил задачу из DLQ.
+    #[serde(rename = "task.requeued")]
+    Requeued,
 }
 
 /// Результат успешного выполнения задачи.

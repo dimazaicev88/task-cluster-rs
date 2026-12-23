@@ -2,7 +2,7 @@
 // versions:
 // 	protoc-gen-go v1.36.11
 // 	protoc        v3.21.12
-// source: task_service.proto
+// source: taskcluster/v1/task_service.proto
 
 package taskclusterv1
 
@@ -66,11 +66,11 @@ func (x TaskState) String() string {
 }
 
 func (TaskState) Descriptor() protoreflect.EnumDescriptor {
-	return file_task_service_proto_enumTypes[0].Descriptor()
+	return file_taskcluster_v1_task_service_proto_enumTypes[0].Descriptor()
 }
 
 func (TaskState) Type() protoreflect.EnumType {
-	return &file_task_service_proto_enumTypes[0]
+	return &file_taskcluster_v1_task_service_proto_enumTypes[0]
 }
 
 func (x TaskState) Number() protoreflect.EnumNumber {
@@ -79,7 +79,7 @@ func (x TaskState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use TaskState.Descriptor instead.
 func (TaskState) EnumDescriptor() ([]byte, []int) {
-	return file_task_service_proto_rawDescGZIP(), []int{0}
+	return file_taskcluster_v1_task_service_proto_rawDescGZIP(), []int{0}
 }
 
 type TaskEventType int32
@@ -92,6 +92,7 @@ const (
 	TaskEventType_TASK_EVENT_TYPE_SUCCEEDED              TaskEventType = 4
 	TaskEventType_TASK_EVENT_TYPE_FAILED                 TaskEventType = 5
 	TaskEventType_TASK_EVENT_TYPE_CANCEL_SIGNAL_RECEIVED TaskEventType = 6
+	TaskEventType_TASK_EVENT_TYPE_REQUEUED               TaskEventType = 7
 )
 
 // Enum value maps for TaskEventType.
@@ -104,6 +105,7 @@ var (
 		4: "TASK_EVENT_TYPE_SUCCEEDED",
 		5: "TASK_EVENT_TYPE_FAILED",
 		6: "TASK_EVENT_TYPE_CANCEL_SIGNAL_RECEIVED",
+		7: "TASK_EVENT_TYPE_REQUEUED",
 	}
 	TaskEventType_value = map[string]int32{
 		"TASK_EVENT_TYPE_UNSPECIFIED":            0,
@@ -113,6 +115,7 @@ var (
 		"TASK_EVENT_TYPE_SUCCEEDED":              4,
 		"TASK_EVENT_TYPE_FAILED":                 5,
 		"TASK_EVENT_TYPE_CANCEL_SIGNAL_RECEIVED": 6,
+		"TASK_EVENT_TYPE_REQUEUED":               7,
 	}
 )
 
@@ -127,11 +130,11 @@ func (x TaskEventType) String() string {
 }
 
 func (TaskEventType) Descriptor() protoreflect.EnumDescriptor {
-	return file_task_service_proto_enumTypes[1].Descriptor()
+	return file_taskcluster_v1_task_service_proto_enumTypes[1].Descriptor()
 }
 
 func (TaskEventType) Type() protoreflect.EnumType {
-	return &file_task_service_proto_enumTypes[1]
+	return &file_taskcluster_v1_task_service_proto_enumTypes[1]
 }
 
 func (x TaskEventType) Number() protoreflect.EnumNumber {
@@ -140,7 +143,7 @@ func (x TaskEventType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use TaskEventType.Descriptor instead.
 func (TaskEventType) EnumDescriptor() ([]byte, []int) {
-	return file_task_service_proto_rawDescGZIP(), []int{1}
+	return file_taskcluster_v1_task_service_proto_rawDescGZIP(), []int{1}
 }
 
 type EnqueueRequest struct {
@@ -155,7 +158,7 @@ type EnqueueRequest struct {
 
 func (x *EnqueueRequest) Reset() {
 	*x = EnqueueRequest{}
-	mi := &file_task_service_proto_msgTypes[0]
+	mi := &file_taskcluster_v1_task_service_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -167,7 +170,7 @@ func (x *EnqueueRequest) String() string {
 func (*EnqueueRequest) ProtoMessage() {}
 
 func (x *EnqueueRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_service_proto_msgTypes[0]
+	mi := &file_taskcluster_v1_task_service_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -180,7 +183,7 @@ func (x *EnqueueRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnqueueRequest.ProtoReflect.Descriptor instead.
 func (*EnqueueRequest) Descriptor() ([]byte, []int) {
-	return file_task_service_proto_rawDescGZIP(), []int{0}
+	return file_taskcluster_v1_task_service_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *EnqueueRequest) GetQueue() string {
@@ -221,7 +224,7 @@ type TaskAccepted struct {
 
 func (x *TaskAccepted) Reset() {
 	*x = TaskAccepted{}
-	mi := &file_task_service_proto_msgTypes[1]
+	mi := &file_taskcluster_v1_task_service_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -233,7 +236,7 @@ func (x *TaskAccepted) String() string {
 func (*TaskAccepted) ProtoMessage() {}
 
 func (x *TaskAccepted) ProtoReflect() protoreflect.Message {
-	mi := &file_task_service_proto_msgTypes[1]
+	mi := &file_taskcluster_v1_task_service_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -246,7 +249,7 @@ func (x *TaskAccepted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskAccepted.ProtoReflect.Descriptor instead.
 func (*TaskAccepted) Descriptor() ([]byte, []int) {
-	return file_task_service_proto_rawDescGZIP(), []int{1}
+	return file_taskcluster_v1_task_service_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *TaskAccepted) GetTaskId() string {
@@ -272,7 +275,7 @@ type GetTaskRequest struct {
 
 func (x *GetTaskRequest) Reset() {
 	*x = GetTaskRequest{}
-	mi := &file_task_service_proto_msgTypes[2]
+	mi := &file_taskcluster_v1_task_service_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -284,7 +287,7 @@ func (x *GetTaskRequest) String() string {
 func (*GetTaskRequest) ProtoMessage() {}
 
 func (x *GetTaskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_service_proto_msgTypes[2]
+	mi := &file_taskcluster_v1_task_service_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -297,7 +300,7 @@ func (x *GetTaskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTaskRequest.ProtoReflect.Descriptor instead.
 func (*GetTaskRequest) Descriptor() ([]byte, []int) {
-	return file_task_service_proto_rawDescGZIP(), []int{2}
+	return file_taskcluster_v1_task_service_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *GetTaskRequest) GetTaskId() string {
@@ -327,7 +330,7 @@ type TaskStatus struct {
 
 func (x *TaskStatus) Reset() {
 	*x = TaskStatus{}
-	mi := &file_task_service_proto_msgTypes[3]
+	mi := &file_taskcluster_v1_task_service_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -339,7 +342,7 @@ func (x *TaskStatus) String() string {
 func (*TaskStatus) ProtoMessage() {}
 
 func (x *TaskStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_task_service_proto_msgTypes[3]
+	mi := &file_taskcluster_v1_task_service_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -352,7 +355,7 @@ func (x *TaskStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskStatus.ProtoReflect.Descriptor instead.
 func (*TaskStatus) Descriptor() ([]byte, []int) {
-	return file_task_service_proto_rawDescGZIP(), []int{3}
+	return file_taskcluster_v1_task_service_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *TaskStatus) GetTaskId() string {
@@ -452,7 +455,7 @@ type ListTasksRequest struct {
 
 func (x *ListTasksRequest) Reset() {
 	*x = ListTasksRequest{}
-	mi := &file_task_service_proto_msgTypes[4]
+	mi := &file_taskcluster_v1_task_service_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -464,7 +467,7 @@ func (x *ListTasksRequest) String() string {
 func (*ListTasksRequest) ProtoMessage() {}
 
 func (x *ListTasksRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_service_proto_msgTypes[4]
+	mi := &file_taskcluster_v1_task_service_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -477,7 +480,7 @@ func (x *ListTasksRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTasksRequest.ProtoReflect.Descriptor instead.
 func (*ListTasksRequest) Descriptor() ([]byte, []int) {
-	return file_task_service_proto_rawDescGZIP(), []int{4}
+	return file_taskcluster_v1_task_service_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *ListTasksRequest) GetQueue() string {
@@ -525,7 +528,7 @@ type ListTasksResponse struct {
 
 func (x *ListTasksResponse) Reset() {
 	*x = ListTasksResponse{}
-	mi := &file_task_service_proto_msgTypes[5]
+	mi := &file_taskcluster_v1_task_service_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -537,7 +540,7 @@ func (x *ListTasksResponse) String() string {
 func (*ListTasksResponse) ProtoMessage() {}
 
 func (x *ListTasksResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_task_service_proto_msgTypes[5]
+	mi := &file_taskcluster_v1_task_service_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -550,7 +553,7 @@ func (x *ListTasksResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTasksResponse.ProtoReflect.Descriptor instead.
 func (*ListTasksResponse) Descriptor() ([]byte, []int) {
-	return file_task_service_proto_rawDescGZIP(), []int{5}
+	return file_taskcluster_v1_task_service_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ListTasksResponse) GetTasks() []*TaskStatus {
@@ -576,7 +579,7 @@ type CancelTaskRequest struct {
 
 func (x *CancelTaskRequest) Reset() {
 	*x = CancelTaskRequest{}
-	mi := &file_task_service_proto_msgTypes[6]
+	mi := &file_taskcluster_v1_task_service_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -588,7 +591,7 @@ func (x *CancelTaskRequest) String() string {
 func (*CancelTaskRequest) ProtoMessage() {}
 
 func (x *CancelTaskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_service_proto_msgTypes[6]
+	mi := &file_taskcluster_v1_task_service_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -601,7 +604,7 @@ func (x *CancelTaskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelTaskRequest.ProtoReflect.Descriptor instead.
 func (*CancelTaskRequest) Descriptor() ([]byte, []int) {
-	return file_task_service_proto_rawDescGZIP(), []int{6}
+	return file_taskcluster_v1_task_service_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *CancelTaskRequest) GetTaskId() string {
@@ -622,7 +625,7 @@ type CancelTaskResponse struct {
 
 func (x *CancelTaskResponse) Reset() {
 	*x = CancelTaskResponse{}
-	mi := &file_task_service_proto_msgTypes[7]
+	mi := &file_taskcluster_v1_task_service_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -634,7 +637,7 @@ func (x *CancelTaskResponse) String() string {
 func (*CancelTaskResponse) ProtoMessage() {}
 
 func (x *CancelTaskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_task_service_proto_msgTypes[7]
+	mi := &file_taskcluster_v1_task_service_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -647,7 +650,7 @@ func (x *CancelTaskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelTaskResponse.ProtoReflect.Descriptor instead.
 func (*CancelTaskResponse) Descriptor() ([]byte, []int) {
-	return file_task_service_proto_rawDescGZIP(), []int{7}
+	return file_taskcluster_v1_task_service_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *CancelTaskResponse) GetTaskId() string {
@@ -681,7 +684,7 @@ type WatchTaskRequest struct {
 
 func (x *WatchTaskRequest) Reset() {
 	*x = WatchTaskRequest{}
-	mi := &file_task_service_proto_msgTypes[8]
+	mi := &file_taskcluster_v1_task_service_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -693,7 +696,7 @@ func (x *WatchTaskRequest) String() string {
 func (*WatchTaskRequest) ProtoMessage() {}
 
 func (x *WatchTaskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_service_proto_msgTypes[8]
+	mi := &file_taskcluster_v1_task_service_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -706,7 +709,7 @@ func (x *WatchTaskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchTaskRequest.ProtoReflect.Descriptor instead.
 func (*WatchTaskRequest) Descriptor() ([]byte, []int) {
-	return file_task_service_proto_rawDescGZIP(), []int{8}
+	return file_taskcluster_v1_task_service_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *WatchTaskRequest) GetTaskId() string {
@@ -736,7 +739,7 @@ type WatchResponse struct {
 
 func (x *WatchResponse) Reset() {
 	*x = WatchResponse{}
-	mi := &file_task_service_proto_msgTypes[9]
+	mi := &file_taskcluster_v1_task_service_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -748,7 +751,7 @@ func (x *WatchResponse) String() string {
 func (*WatchResponse) ProtoMessage() {}
 
 func (x *WatchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_task_service_proto_msgTypes[9]
+	mi := &file_taskcluster_v1_task_service_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -761,7 +764,7 @@ func (x *WatchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchResponse.ProtoReflect.Descriptor instead.
 func (*WatchResponse) Descriptor() ([]byte, []int) {
-	return file_task_service_proto_rawDescGZIP(), []int{9}
+	return file_taskcluster_v1_task_service_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *WatchResponse) GetMessage() isWatchResponse_Message {
@@ -822,7 +825,7 @@ type TaskEvent struct {
 
 func (x *TaskEvent) Reset() {
 	*x = TaskEvent{}
-	mi := &file_task_service_proto_msgTypes[10]
+	mi := &file_taskcluster_v1_task_service_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -834,7 +837,7 @@ func (x *TaskEvent) String() string {
 func (*TaskEvent) ProtoMessage() {}
 
 func (x *TaskEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_task_service_proto_msgTypes[10]
+	mi := &file_taskcluster_v1_task_service_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -847,7 +850,7 @@ func (x *TaskEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskEvent.ProtoReflect.Descriptor instead.
 func (*TaskEvent) Descriptor() ([]byte, []int) {
-	return file_task_service_proto_rawDescGZIP(), []int{10}
+	return file_taskcluster_v1_task_service_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *TaskEvent) GetSchemaVersion() uint32 {
@@ -913,11 +916,11 @@ func (x *TaskEvent) GetPayloadJson() []byte {
 	return nil
 }
 
-var File_task_service_proto protoreflect.FileDescriptor
+var File_taskcluster_v1_task_service_proto protoreflect.FileDescriptor
 
-const file_task_service_proto_rawDesc = "" +
+const file_taskcluster_v1_task_service_proto_rawDesc = "" +
 	"\n" +
-	"\x12task_service.proto\x12\x0etaskcluster.v1\"\x86\x01\n" +
+	"!taskcluster/v1/task_service.proto\x12\x0etaskcluster.v1\"\x86\x01\n" +
 	"\x0eEnqueueRequest\x12\x14\n" +
 	"\x05queue\x18\x01 \x01(\tR\x05queue\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12!\n" +
@@ -1001,7 +1004,7 @@ const file_task_service_proto_rawDesc = "" +
 	"\x10TASK_STATE_RETRY\x10\x03\x12\x18\n" +
 	"\x14TASK_STATE_SUCCEEDED\x10\x04\x12\x15\n" +
 	"\x11TASK_STATE_FAILED\x10\x05\x12\x17\n" +
-	"\x13TASK_STATE_ARCHIVED\x10\x06*\xf0\x01\n" +
+	"\x13TASK_STATE_ARCHIVED\x10\x06*\x8e\x02\n" +
 	"\rTaskEventType\x12\x1f\n" +
 	"\x1bTASK_EVENT_TYPE_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17TASK_EVENT_TYPE_STARTED\x10\x01\x12\x1c\n" +
@@ -1009,7 +1012,8 @@ const file_task_service_proto_rawDesc = "" +
 	"\x18TASK_EVENT_TYPE_RETRYING\x10\x03\x12\x1d\n" +
 	"\x19TASK_EVENT_TYPE_SUCCEEDED\x10\x04\x12\x1a\n" +
 	"\x16TASK_EVENT_TYPE_FAILED\x10\x05\x12*\n" +
-	"&TASK_EVENT_TYPE_CANCEL_SIGNAL_RECEIVED\x10\x062\x83\x03\n" +
+	"&TASK_EVENT_TYPE_CANCEL_SIGNAL_RECEIVED\x10\x06\x12\x1c\n" +
+	"\x18TASK_EVENT_TYPE_REQUEUED\x10\a2\x83\x03\n" +
 	"\vTaskService\x12G\n" +
 	"\aEnqueue\x12\x1e.taskcluster.v1.EnqueueRequest\x1a\x1c.taskcluster.v1.TaskAccepted\x12A\n" +
 	"\x03Get\x12\x1e.taskcluster.v1.GetTaskRequest\x1a\x1a.taskcluster.v1.TaskStatus\x12K\n" +
@@ -1018,20 +1022,20 @@ const file_task_service_proto_rawDesc = "" +
 	"\x05Watch\x12 .taskcluster.v1.WatchTaskRequest\x1a\x1d.taskcluster.v1.WatchResponse0\x01BXZVgithub.com/dimazaicev88/task-cluster-rs/go/worker-sdk/gen/taskcluster/v1;taskclusterv1b\x06proto3"
 
 var (
-	file_task_service_proto_rawDescOnce sync.Once
-	file_task_service_proto_rawDescData []byte
+	file_taskcluster_v1_task_service_proto_rawDescOnce sync.Once
+	file_taskcluster_v1_task_service_proto_rawDescData []byte
 )
 
-func file_task_service_proto_rawDescGZIP() []byte {
-	file_task_service_proto_rawDescOnce.Do(func() {
-		file_task_service_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_task_service_proto_rawDesc), len(file_task_service_proto_rawDesc)))
+func file_taskcluster_v1_task_service_proto_rawDescGZIP() []byte {
+	file_taskcluster_v1_task_service_proto_rawDescOnce.Do(func() {
+		file_taskcluster_v1_task_service_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_taskcluster_v1_task_service_proto_rawDesc), len(file_taskcluster_v1_task_service_proto_rawDesc)))
 	})
-	return file_task_service_proto_rawDescData
+	return file_taskcluster_v1_task_service_proto_rawDescData
 }
 
-var file_task_service_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_task_service_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
-var file_task_service_proto_goTypes = []any{
+var file_taskcluster_v1_task_service_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_taskcluster_v1_task_service_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_taskcluster_v1_task_service_proto_goTypes = []any{
 	(TaskState)(0),             // 0: taskcluster.v1.TaskState
 	(TaskEventType)(0),         // 1: taskcluster.v1.TaskEventType
 	(*EnqueueRequest)(nil),     // 2: taskcluster.v1.EnqueueRequest
@@ -1046,7 +1050,7 @@ var file_task_service_proto_goTypes = []any{
 	(*WatchResponse)(nil),      // 11: taskcluster.v1.WatchResponse
 	(*TaskEvent)(nil),          // 12: taskcluster.v1.TaskEvent
 }
-var file_task_service_proto_depIdxs = []int32{
+var file_taskcluster_v1_task_service_proto_depIdxs = []int32{
 	0,  // 0: taskcluster.v1.TaskAccepted.status:type_name -> taskcluster.v1.TaskState
 	0,  // 1: taskcluster.v1.TaskStatus.status:type_name -> taskcluster.v1.TaskState
 	0,  // 2: taskcluster.v1.ListTasksRequest.status:type_name -> taskcluster.v1.TaskState
@@ -1072,16 +1076,16 @@ var file_task_service_proto_depIdxs = []int32{
 	0,  // [0:8] is the sub-list for field type_name
 }
 
-func init() { file_task_service_proto_init() }
-func file_task_service_proto_init() {
-	if File_task_service_proto != nil {
+func init() { file_taskcluster_v1_task_service_proto_init() }
+func file_taskcluster_v1_task_service_proto_init() {
+	if File_taskcluster_v1_task_service_proto != nil {
 		return
 	}
-	file_task_service_proto_msgTypes[3].OneofWrappers = []any{}
-	file_task_service_proto_msgTypes[4].OneofWrappers = []any{}
-	file_task_service_proto_msgTypes[5].OneofWrappers = []any{}
-	file_task_service_proto_msgTypes[8].OneofWrappers = []any{}
-	file_task_service_proto_msgTypes[9].OneofWrappers = []any{
+	file_taskcluster_v1_task_service_proto_msgTypes[3].OneofWrappers = []any{}
+	file_taskcluster_v1_task_service_proto_msgTypes[4].OneofWrappers = []any{}
+	file_taskcluster_v1_task_service_proto_msgTypes[5].OneofWrappers = []any{}
+	file_taskcluster_v1_task_service_proto_msgTypes[8].OneofWrappers = []any{}
+	file_taskcluster_v1_task_service_proto_msgTypes[9].OneofWrappers = []any{
 		(*WatchResponse_CurrentStatus)(nil),
 		(*WatchResponse_Event)(nil),
 	}
@@ -1089,18 +1093,18 @@ func file_task_service_proto_init() {
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_task_service_proto_rawDesc), len(file_task_service_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_taskcluster_v1_task_service_proto_rawDesc), len(file_taskcluster_v1_task_service_proto_rawDesc)),
 			NumEnums:      2,
 			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
-		GoTypes:           file_task_service_proto_goTypes,
-		DependencyIndexes: file_task_service_proto_depIdxs,
-		EnumInfos:         file_task_service_proto_enumTypes,
-		MessageInfos:      file_task_service_proto_msgTypes,
+		GoTypes:           file_taskcluster_v1_task_service_proto_goTypes,
+		DependencyIndexes: file_taskcluster_v1_task_service_proto_depIdxs,
+		EnumInfos:         file_taskcluster_v1_task_service_proto_enumTypes,
+		MessageInfos:      file_taskcluster_v1_task_service_proto_msgTypes,
 	}.Build()
-	File_task_service_proto = out.File
-	file_task_service_proto_goTypes = nil
-	file_task_service_proto_depIdxs = nil
+	File_taskcluster_v1_task_service_proto = out.File
+	file_taskcluster_v1_task_service_proto_goTypes = nil
+	file_taskcluster_v1_task_service_proto_depIdxs = nil
 }

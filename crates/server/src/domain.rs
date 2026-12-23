@@ -252,7 +252,7 @@ pub struct WorkerStatus {
 }
 
 /// Доступность воркера по свежести его heartbeat'а.
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WorkerState {
     Online,

@@ -119,6 +119,29 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /v1/tasks/{task_id}/requeue:
+    post:
+      tags: [tasks]
+      summary: Requeue a failed task from DLQ
+      description: Requires a unique Idempotency-Key. The original envelope is republished transactionally through the outbox and a task.requeued audit event is recorded.
+      parameters:
+        - $ref: '#/components/parameters/TaskId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: Task moved to pending and queued through the transactional outbox. Reusing the key returns the current task state without republishing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskAccepted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /v1/workers:
     get:
       tags: [workers]

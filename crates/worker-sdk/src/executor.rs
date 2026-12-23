@@ -12,7 +12,15 @@ use std::time::{Duration, Instant};
 use tokio::task::JoinError;
 
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(20);
-const RETRY_DELAY: Duration = Duration::from_secs(5);
+pub(crate) const MAX_DELIVER: u32 = 5;
+
+fn retry_delay(attempt: u32) -> Duration {
+    common::backoff::exponential(
+        attempt.saturating_sub(1) as usize,
+        Duration::from_secs(1),
+        Duration::from_secs(30),
+    )
+}
 
 #[derive(Clone)]
 pub(crate) struct ExecutionEnvironment {
@@ -80,7 +88,16 @@ pub(crate) async fn process_message(
     let handler = environment.handlers.get(&task.kind).cloned();
     let Some(handler) = handler else {
         let error = format!("no handler registered for kind {}", task.kind);
-        return finish_permanent(message, environment, task, attempt, raw_payload, error).await;
+        return finish_failed(
+            message,
+            environment,
+            task,
+            attempt,
+            raw_payload,
+            error,
+            "permanent",
+        )
+        .await;
     };
 
     let (execution_id, cancellation_token) = environment.cancellations.register(&task.id, attempt);
@@ -95,7 +112,9 @@ pub(crate) async fn process_message(
     .await
     {
         environment.cancellations.remove(&task.id, execution_id);
-        message.ack_with(AckKind::Nak(Some(RETRY_DELAY))).await?;
+        message
+            .ack_with(AckKind::Nak(Some(retry_delay(attempt))))
+            .await?;
         return Err(error);
     }
 
@@ -152,35 +171,62 @@ pub(crate) async fn process_message(
             message.ack().await?;
         }
         ExecutionOutcome::Retry { error, error_type } => {
+            if attempt >= MAX_DELIVER {
+                return finish_failed(
+                    message,
+                    environment,
+                    task,
+                    attempt,
+                    raw_payload,
+                    error,
+                    "max_deliver",
+                )
+                .await;
+            }
+            let delay = retry_delay(attempt);
             if let Err(publish_error) = publish_event(
                 &environment.jetstream,
                 &environment.metadata,
                 &task.id,
                 attempt,
                 TaskEventType::Retrying,
-                json!({"error": error, "error_type": error_type}),
+                json!({
+                    "error": error,
+                    "error_type": error_type,
+                    "retry_delay_ms": delay.as_millis() as u64,
+                }),
             )
             .await
             {
-                message.ack_with(AckKind::Nak(Some(RETRY_DELAY))).await?;
+                message.ack_with(AckKind::Nak(Some(delay))).await?;
                 return Err(publish_error);
             }
-            message.ack_with(AckKind::Nak(Some(RETRY_DELAY))).await?;
+            message.ack_with(AckKind::Nak(Some(delay))).await?;
         }
         ExecutionOutcome::Permanent(error) => {
-            return finish_permanent(message, environment, task, attempt, raw_payload, error).await;
+            return finish_failed(
+                message,
+                environment,
+                task,
+                attempt,
+                raw_payload,
+                error,
+                "permanent",
+            )
+            .await;
         }
     }
     Ok(())
 }
 
-async fn finish_permanent(
+async fn finish_failed(
     message: JsMessage,
     environment: ExecutionEnvironment,
     task: Task,
     attempt: u32,
     raw_payload: Vec<u8>,
     error: String,
+    error_type: &str,
 ) -> Result<(), AnyError> {
     if let Err(publish_error) = publish_dlq(
         &environment.jetstream,
@@ -191,7 +237,9 @@ async fn finish_permanent(
     )
     .await
     {
-        message.ack_with(AckKind::Nak(Some(RETRY_DELAY))).await?;
+        message
+            .ack_with(AckKind::Nak(Some(retry_delay(attempt))))
+            .await?;
         return Err(publish_error);
     }
     if let Err(publish_error) = publish_event(
@@ -200,11 +248,13 @@ async fn finish_permanent(
         &task.id,
         attempt,
         TaskEventType::Failed,
-        json!({"error": error, "error_type": "permanent"}),
+        json!({"error": error, "error_type": error_type}),
     )
     .await
     {
-        message.ack_with(AckKind::Nak(Some(RETRY_DELAY))).await?;
+        message
+            .ack_with(AckKind::Nak(Some(retry_delay(attempt))))
+            .await?;
         return Err(publish_error);
     }
     message.ack_with(AckKind::Term).await?;
@@ -223,12 +273,19 @@ async fn terminate_invalid(
 }
 
 fn message_attempt(message: &JsMessage) -> u32 {
-    message
+    let offset = message
+        .headers
+        .as_ref()
+        .and_then(|headers| headers.get("Task-Attempt-Offset"))
+        .and_then(|value| value.as_str().parse::<u32>().ok())
+        .unwrap_or(0);
+    let delivery = message
         .info()
         .ok()
         .and_then(|info| u32::try_from(info.delivered).ok())
         .map(|attempt| attempt.max(1))
-        .unwrap_or(1)
+        .unwrap_or(1);
+    offset.saturating_add(delivery)
 }
 
 #[cfg(test)]

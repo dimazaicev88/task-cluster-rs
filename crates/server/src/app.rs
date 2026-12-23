@@ -20,7 +20,25 @@ pub async fn run(config: &ServerConfig) -> AppResult<()> {
     config.validate_for_run().map_err(AppError::Invalid)?;
 
     let pool = db::connect(&config.database_url).await?;
-    let nats = async_nats::connect(&config.nats_url)
+    let metrics = Arc::new(Metrics::new());
+    let connection_metrics = metrics.clone();
+    let nats = common::nats::connect_options()
+        .event_callback(move |event| {
+            let metrics = connection_metrics.clone();
+            async move {
+                match event {
+                    async_nats::Event::Connected => {
+                        metrics.increment(crate::metrics::Metric::NatsReconnects);
+                        tracing::info!("NATS connection established");
+                    }
+                    async_nats::Event::Disconnected => {
+                        tracing::warn!("NATS connection lost; reconnecting");
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .connect(&config.nats_url)
         .await
         .map_err(|error| AppError::Internal(error.to_string()))?;
     let jet_stream = jetstream::new(nats.clone());
@@ -33,9 +51,10 @@ pub async fn run(config: &ServerConfig) -> AppResult<()> {
         nats,
         jetstream: jet_stream,
         config: Arc::new(config.clone()),
-        metrics: Arc::new(Metrics::new()),
+        metrics,
         workers: heartbeat_monitor::WorkerRegistry::default(),
         centrifugo,
+        instance_id: uuid::Uuid::now_v7(),
     };
 
     let http_listener = tokio::net::TcpListener::bind(&config.http_addr)
@@ -48,19 +67,27 @@ pub async fn run(config: &ServerConfig) -> AppResult<()> {
         .map_err(|error| AppError::Internal(format!("invalid SERVER_GRPC_ADDR: {error}")))?;
 
     let mut tasks = JoinSet::new();
-    tasks.spawn(outbox_publisher::run(state.clone()));
-    tasks.spawn(event_projector::run(state.clone()));
-    tasks.spawn(heartbeat_monitor::run(
-        state.nats.clone(),
-        state.workers.clone(),
-        state.metrics.clone(),
-    ));
-
-    let nats = state.nats.clone();
-    tasks.spawn(async move {
-        dlq_manager::run(nats)
-            .await
-            .map_err(|error| AppError::Internal(error.to_string()))
+    spawn_supervised(&mut tasks, "outbox publisher", {
+        let state = state.clone();
+        move || outbox_publisher::run(state.clone())
+    });
+    spawn_supervised(&mut tasks, "event projector", {
+        let state = state.clone();
+        move || event_projector::run(state.clone())
+    });
+    spawn_supervised(&mut tasks, "heartbeat monitor", {
+        let state = state.clone();
+        move || {
+            heartbeat_monitor::run(
+                state.nats.clone(),
+                state.workers.clone(),
+                state.metrics.clone(),
+            )
+        }
+    });
+    spawn_supervised(&mut tasks, "DLQ manager", {
+        let state = state.clone();
+        move || dlq_manager::run(state.clone())
     });
 
     let http_router = api::router(state.clone());
@@ -97,4 +124,32 @@ pub async fn run(config: &ServerConfig) -> AppResult<()> {
     };
     state.centrifugo.close().await;
     result
+}
+
+fn spawn_supervised<F, Fut>(
+    tasks: &mut JoinSet<AppResult<()>>,
+    name: &'static str,
+    mut operation: F,
+) where
+    F: FnMut() -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = AppResult<()>> + Send + 'static,
+{
+    tasks.spawn(async move {
+        let mut attempt = 0usize;
+        loop {
+            match operation().await {
+                Ok(()) => tracing::warn!(service = name, "background service stopped; restarting"),
+                Err(error) => {
+                    tracing::error!(service = name, error = %error, "background service failed; restarting")
+                }
+            }
+            let delay = common::backoff::exponential(
+                attempt,
+                std::time::Duration::from_millis(100),
+                std::time::Duration::from_secs(5),
+            );
+            tokio::time::sleep(delay).await;
+            attempt = attempt.saturating_add(1);
+        }
+    });
 }

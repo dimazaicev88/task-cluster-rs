@@ -380,7 +380,10 @@ checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 name = "common"
 version = "0.1.0"
 dependencies = [
+ "async-nats",
+ "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
@@ -3436,6 +3439,7 @@ dependencies = [
  "getrandom 0.4.4",
  "js-sys",
  "serde_core",
+ "sha1_smol",
  "wasm-bindgen",
 ]
 
@@ -3736,9 +3740,11 @@ dependencies = [
  "common",
  "contracts",
  "futures-util",
+ "reqwest",
  "serde",
  "serde_json",
  "server",
+ "sqlx",
  "time",
  "tokio",
  "tokio-util",

@@ -7,7 +7,7 @@ use async_nats::jetstream::{self, Context};
 use std::error::Error;
 use std::time::Duration;
 
-const ACK_WAIT: Duration = Duration::from_secs(60);
+const ACK_WAIT: Duration = Duration::from_secs(30);
 const EVENTS_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const DLQ_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 type AnyError = Box<dyn Error + Send + Sync>;
@@ -18,7 +18,7 @@ type AnyError = Box<dyn Error + Send + Sync>;
 /// воркеры при подключении, исходя из своего `config.toml`.
 pub async fn connect_and_provision(config: &ServerConfig) -> Result<Context, AnyError> {
     config.validate_for_provision()?;
-    let client = async_nats::connect(&config.nats_url).await?;
+    let client = common::nats::connect(&config.nats_url).await?;
     let js = jetstream::new(client);
 
     js.get_or_create_stream(jobs_stream_config(

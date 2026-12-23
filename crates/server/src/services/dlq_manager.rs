@@ -1,39 +1,169 @@
-use async_nats::Client;
+use crate::domain::{AppError, AppResult};
+use crate::metrics::Metric;
+use crate::state::AppState;
+use async_nats::jetstream::Context;
+use async_nats::jetstream::message::PublishMessage;
+use async_nats::jetstream::stream::RawMessageErrorKind;
+use contracts::protocol::{SCHEMA_VERSION, TaskEnvelope, TaskEvent, TaskEventType};
 use futures_util::StreamExt;
-use std::error::Error;
-/// Субжект JetStream-адвизори о том, что сообщение исчерпало
-/// максимальное число доставок и ушло в DLQ.
-pub const MAX_DELIVERIES_SUBJECT: &str = "$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.>";
-type AnyError = Box<dyn Error + Send + Sync>;
+use serde::Deserialize;
+use serde_json::json;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use uuid::Uuid;
 
-/// Подписывается на DLQ-адвизори JetStream и логирует каждое сообщение,
-/// исчерпавшее попытки доставки. Работает до обрыва подписки.
-pub async fn run(client: Client) -> Result<(), AnyError> {
-    let mut advisories = client.subscribe(MAX_DELIVERIES_SUBJECT).await?;
+pub const MAX_DELIVERIES_SUBJECT: &str = "$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.>";
+
+#[derive(Debug, Deserialize)]
+struct MaxDeliveriesAdvisory {
+    stream: String,
+    consumer: String,
+    stream_seq: u64,
+    deliveries: u32,
+}
+
+pub async fn run(state: AppState) -> AppResult<()> {
+    let mut advisories = state.nats.subscribe(MAX_DELIVERIES_SUBJECT).await?;
     tracing::info!(
         subject = MAX_DELIVERIES_SUBJECT,
         "DLQ advisory subscription started"
     );
 
     while let Some(message) = advisories.next().await {
-        tracing::info!(
-            subject = %message.subject,
-            payload = %String::from_utf8_lossy(&message.payload),
-            "max deliveries advisory received"
-        );
+        match serde_json::from_slice::<MaxDeliveriesAdvisory>(&message.payload) {
+            Ok(advisory) => {
+                if let Err(error) = handle_max_deliveries(&state, advisory).await {
+                    tracing::error!(error = %error, "failed to archive exhausted task");
+                }
+            }
+            Err(error) => {
+                tracing::warn!(error = %error, payload = %String::from_utf8_lossy(&message.payload), "invalid max deliveries advisory");
+            }
+        }
     }
+    Ok(())
+}
 
+async fn handle_max_deliveries(state: &AppState, advisory: MaxDeliveriesAdvisory) -> AppResult<()> {
+    let stream = state.jetstream.get_stream(&advisory.stream).await?;
+    let raw = match stream.get_raw_message(advisory.stream_seq).await {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == RawMessageErrorKind::NoMessageFound => return Ok(()),
+        Err(error) => return Err(AppError::Internal(error.to_string())),
+    };
+    let task = serde_json::from_slice::<TaskEnvelope>(&raw.payload).ok();
+    let offset = raw
+        .headers
+        .get("Task-Attempt-Offset")
+        .and_then(|value| value.as_str().parse::<u32>().ok())
+        .unwrap_or(0);
+    let attempt = offset.saturating_add(advisory.deliveries).max(1);
+    let queue = task
+        .as_ref()
+        .map(|task| task.queue.as_str())
+        .unwrap_or("invalid");
+    let message_id = task.as_ref().map_or_else(
+        || format!("dlq:invalid:{}:{}", advisory.stream, advisory.stream_seq),
+        |task| format!("dlq:{}:{attempt}", task.id),
+    );
+    publish_dlq(&state.jetstream, queue, message_id, raw.payload.to_vec()).await?;
+
+    if let Some(task) = task {
+        publish_failed_event(state, &advisory, &task, attempt).await?;
+    }
+    terminate_original(state, &advisory).await?;
+    state.metrics.increment(Metric::DlqEvents);
+    tracing::info!(
+        stream = %advisory.stream,
+        consumer = %advisory.consumer,
+        stream_sequence = advisory.stream_seq,
+        "exhausted task archived in DLQ"
+    );
+    Ok(())
+}
+
+async fn publish_dlq(
+    jetstream: &Context,
+    queue: &str,
+    message_id: String,
+    payload: Vec<u8>,
+) -> AppResult<()> {
+    jetstream
+        .send_publish(
+            format!("jobs.dlq.{queue}"),
+            PublishMessage::build()
+                .message_id(message_id)
+                .payload(payload.into()),
+        )
+        .await?
+        .await?;
+    Ok(())
+}
+
+async fn publish_failed_event(
+    state: &AppState,
+    advisory: &MaxDeliveriesAdvisory,
+    task: &TaskEnvelope,
+    attempt: u32,
+) -> AppResult<()> {
+    let event_id = Uuid::new_v5(
+        &Uuid::NAMESPACE_OID,
+        format!("max-deliver:{}:{}", advisory.stream, advisory.stream_seq).as_bytes(),
+    );
+    let event = TaskEvent {
+        schema_version: SCHEMA_VERSION,
+        event_id: event_id.to_string(),
+        task_id: task.id.clone(),
+        event_type: TaskEventType::Failed,
+        worker_id: "dlq-manager".into(),
+        instance_id: state.instance_id.to_string(),
+        attempt,
+        occurred_at: OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .map_err(|error| AppError::Internal(error.to_string()))?,
+        payload: json!({
+            "error": "maximum delivery attempts exhausted",
+            "error_type": "max_deliver",
+            "deliveries": advisory.deliveries,
+        }),
+    };
+    state
+        .jetstream
+        .send_publish(
+            format!("tasks.events.{}", task.id),
+            PublishMessage::build()
+                .message_id(event_id.to_string())
+                .payload(serde_json::to_vec(&event)?.into()),
+        )
+        .await?
+        .await?;
+    Ok(())
+}
+
+async fn terminate_original(state: &AppState, advisory: &MaxDeliveriesAdvisory) -> AppResult<()> {
+    state
+        .jetstream
+        .get_stream(&advisory.stream)
+        .await?
+        .delete_message(advisory.stream_seq)
+        .await?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn subscribes_to_consumer_max_deliveries_advisories() {
-        assert_eq!(
-            MAX_DELIVERIES_SUBJECT,
-            "$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.>"
-        );
+    fn parses_max_deliveries_advisory() {
+        let advisory: MaxDeliveriesAdvisory = serde_json::from_value(json!({
+            "stream": "JOBS",
+            "consumer": "WORKERS_DEFAULT",
+            "stream_seq": 42,
+            "deliveries": 5
+        }))
+        .unwrap();
+        assert_eq!(advisory.stream_seq, 42);
+        assert_eq!(advisory.deliveries, 5);
     }
 }

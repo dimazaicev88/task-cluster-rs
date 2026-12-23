@@ -35,6 +35,7 @@ const (
 	TaskSucceeded            TaskEventType = "task.succeeded"
 	TaskFailed               TaskEventType = "task.failed"
 	TaskCancelSignalReceived TaskEventType = "task.cancel_signal_received"
+	TaskRequeued             TaskEventType = "task.requeued"
 )
 
 type TaskResult struct {

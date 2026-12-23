@@ -17,4 +17,5 @@ pub struct AppState {
     pub metrics: Arc<Metrics>,
     pub workers: WorkerRegistry,
     pub centrifugo: CentrifugoPublisher,
+    pub instance_id: uuid::Uuid,
 }
