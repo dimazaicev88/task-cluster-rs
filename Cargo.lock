@@ -2184,7 +2184,7 @@ name = "rust-worker"
 version = "0.1.0"
 dependencies = [
  "common",
- "tokio",
+ "serde_json",
  "worker-sdk",
 ]
 
@@ -3060,6 +3060,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "futures-util",
  "libc",
  "pin-project-lite",
  "tokio",
@@ -3737,9 +3738,12 @@ dependencies = [
  "futures-util",
  "serde",
  "serde_json",
+ "server",
  "time",
  "tokio",
+ "tokio-util",
  "toml",
+ "tonic",
  "tracing",
  "uuid",
 ]

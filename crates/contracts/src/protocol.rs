@@ -9,7 +9,6 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// а воркер получает для выполнения.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TaskEnvelope {
-
     /// Версия схемы сообщения (см. [`SCHEMA_VERSION`]).
     pub schema_version: u32,
 
@@ -36,7 +35,6 @@ pub struct TaskEnvelope {
 /// во время выполнения.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TaskEvent {
-
     /// Версия схемы сообщения (см. [`SCHEMA_VERSION`]).
     pub schema_version: u32,
 
@@ -68,7 +66,6 @@ pub struct TaskEvent {
 /// Тип события жизненного цикла задачи.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TaskEventType {
-
     /// Воркер приступил к выполнению задачи.
     #[serde(rename = "task.started")]
     Started,
@@ -104,7 +101,6 @@ pub struct TaskResult {
 /// Запрос на отмену выполняющейся задачи, рассылаемый воркерам.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CancelRequest {
-
     /// Версия схемы сообщения (см. [`SCHEMA_VERSION`]).
     pub schema_version: u32,
 
@@ -119,7 +115,6 @@ pub struct CancelRequest {
 /// его, чтобы отслеживать доступные мощности и отключать зависшие воркеры.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorkerHeartbeat {
-
     /// Версия схемы сообщения (см. [`SCHEMA_VERSION`]).
     pub schema_version: u32,
 
@@ -138,7 +133,6 @@ pub struct WorkerHeartbeat {
     /// Максимальное число одновременно выполняемых задач.
     pub capacity: usize,
     /// Число задач, выполняемых в данный момент.
-
     pub in_flight: usize,
 
     /// Время запуска экземпляра воркера (RFC 3339).
@@ -149,7 +143,6 @@ pub struct WorkerHeartbeat {
 
     /// Версия кода воркера.
     pub version: String,
-
 }
 
 /// Язык, на котором реализован воркер.
@@ -164,7 +157,6 @@ pub enum WorkerLanguage {
 /// новую версию артефакта.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorkerUpdate {
-
     /// Версия схемы сообщения (см. [`SCHEMA_VERSION`]).
     pub schema_version: u32,
 

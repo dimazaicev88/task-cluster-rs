@@ -22,3 +22,14 @@ concurrency = 1
 # heartbeat_interval = "5s"
 # shutdown_timeout = "30s"
 # log_format = "json"
+# version = "0.1.0" # по умолчанию WORKER_VERSION или версия сборки
+
+# Для нескольких очередей задайте [[queues]] вместо queue/concurrency:
+# [[queues]]
+# queue = "critical"
+# concurrency = 2
+#
+# [[queues]]
+# queue = "batch"
+# concurrency = 4
+# consumer = "WORKERS_BATCH"

@@ -1,74 +1,277 @@
-use crate::AnyError;
-use async_nats::jetstream::{AckKind, message::Message as JsMessage};
-use contracts::protocol::TaskEnvelope;
-use std::time::Duration;
+use crate::cancellation::CancellationRegistry;
+use crate::events::{EventMetadata, publish_dlq, publish_event};
+use crate::handler::{SharedHandler, TaskContext, TaskError};
+use crate::{AnyError, Task};
+use async_nats::jetstream::message::Message as JsMessage;
+use async_nats::jetstream::{AckKind, Context};
+use contracts::protocol::{SCHEMA_VERSION, TaskEventType};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::task::JoinError;
 
-/// Обрабатывает одно сообщение из очереди задач.
-///
-/// Пока задача выполняется, каждые `ack_wait / 3` продлевает её
-/// ack-дедлайн (`AckKind::Progress`). По завершении подтверждает
-/// сообщение, при ошибке — отправляет `Nak` с задержкой 5 секунд
-/// для повторной доставки. Невалидные сообщения терминируются (`Term`).
-pub async fn process_message(message: JsMessage, ack_wait: Duration) -> Result<(), AnyError> {
-    let task: TaskEnvelope = match serde_json::from_slice(&message.payload) {
-        Ok(task) => task,
+const PROGRESS_INTERVAL: Duration = Duration::from_secs(20);
+const RETRY_DELAY: Duration = Duration::from_secs(5);
+
+#[derive(Clone)]
+pub(crate) struct ExecutionEnvironment {
+    pub jetstream: Context,
+    pub handlers: Arc<HashMap<String, SharedHandler>>,
+    pub cancellations: CancellationRegistry,
+    pub metadata: EventMetadata,
+}
+
+#[derive(Debug)]
+enum ExecutionOutcome {
+    Succeeded(Value),
+    Retry {
+        error: String,
+        error_type: &'static str,
+    },
+    Permanent(String),
+}
+
+impl ExecutionOutcome {
+    fn from_result(result: Result<Result<Value, TaskError>, JoinError>) -> Self {
+        match result {
+            Ok(Ok(result)) => Self::Succeeded(result),
+            Ok(Err(TaskError::Cancelled)) => Self::Retry {
+                error: "task cancelled".into(),
+                error_type: "cancelled",
+            },
+            Ok(Err(TaskError::Temporary(error))) => Self::Retry {
+                error,
+                error_type: "temporary",
+            },
+            Ok(Err(TaskError::Permanent(error))) => Self::Permanent(error),
+            Err(error) => Self::Retry {
+                error: format!("handler panicked or could not join: {error}"),
+                error_type: "panic",
+            },
+        }
+    }
+
+    fn error_type(&self) -> &'static str {
+        match self {
+            Self::Succeeded(_) => "success",
+            Self::Retry { error_type, .. } => error_type,
+            Self::Permanent(_) => "permanent",
+        }
+    }
+}
+
+pub(crate) async fn process_message(
+    message: JsMessage,
+    environment: ExecutionEnvironment,
+) -> Result<(), AnyError> {
+    let raw_payload = message.payload.to_vec();
+    let attempt = message_attempt(&message);
+    let task: Task = match serde_json::from_slice::<Task>(&raw_payload) {
+        Ok(task) if task.schema_version == SCHEMA_VERSION => task,
+        Ok(_) => {
+            return terminate_invalid(message, "unsupported task schema", raw_payload).await;
+        }
         Err(error) => {
-            tracing::error!(error = %error, "invalid task");
-
-            // Перед production-версией здесь стоит сохранить сообщение в DLQ.
-            message.ack_with(AckKind::Term).await?;
-            return Ok(());
+            return terminate_invalid(message, error.to_string(), raw_payload).await;
         }
     };
 
-    let mut work = Box::pin(execute(&task));
-    let mut progress = tokio::time::interval(ack_wait / 3);
+    let handler = environment.handlers.get(&task.kind).cloned();
+    let Some(handler) = handler else {
+        let error = format!("no handler registered for kind {}", task.kind);
+        return finish_permanent(message, environment, task, attempt, raw_payload, error).await;
+    };
 
-    // Убираем немедленный первый tick.
+    let (execution_id, cancellation_token) = environment.cancellations.register(&task.id, attempt);
+    if let Err(error) = publish_event(
+        &environment.jetstream,
+        &environment.metadata,
+        &task.id,
+        attempt,
+        TaskEventType::Started,
+        json!({"execution_id": execution_id.to_string()}),
+    )
+    .await
+    {
+        environment.cancellations.remove(&task.id, execution_id);
+        message.ack_with(AckKind::Nak(Some(RETRY_DELAY))).await?;
+        return Err(error);
+    }
+
+    let context = TaskContext {
+        cancellation_token,
+        task_id: task.id.clone(),
+        attempt,
+        trace_id: task.trace_id.clone(),
+    };
+    let handler_task = task.clone();
+    let started = Instant::now();
+    let mut work = tokio::task::spawn_blocking(move || handler.execute(context, handler_task));
+    let mut progress = tokio::time::interval(PROGRESS_INTERVAL);
     progress.tick().await;
 
     let result = loop {
         tokio::select! {
             result = &mut work => break result,
-
             _ = progress.tick() => {
-                // Продлеваем AckWait именно для этой задачи.
-                message.ack_with(AckKind::Progress).await?;
+                if let Err(error) = message.ack_with(AckKind::Progress).await {
+                    tracing::warn!(task_id = %task.id, attempt, error = %error, "failed to extend task ack deadline");
+                }
             }
         }
     };
+    environment.cancellations.remove(&task.id, execution_id);
+    let outcome = ExecutionOutcome::from_result(result);
+    let duration_ms = started.elapsed().as_millis() as u64;
 
-    match result {
-        Ok(()) => {
-            // Ack только после сохранения результата/фиксации side effect.
+    tracing::info!(
+        task_id = %task.id,
+        queue = %task.queue,
+        kind = %task.kind,
+        worker_id = %environment.metadata.worker_id,
+        instance_id = %environment.metadata.instance_id,
+        attempt,
+        trace_id = %task.trace_id,
+        duration_ms,
+        error_type = outcome.error_type(),
+        "task handler finished"
+    );
+
+    match outcome {
+        ExecutionOutcome::Succeeded(result) => {
+            publish_event(
+                &environment.jetstream,
+                &environment.metadata,
+                &task.id,
+                attempt,
+                TaskEventType::Succeeded,
+                json!({"result": result, "duration_ms": duration_ms}),
+            )
+            .await?;
             message.ack().await?;
         }
-        Err(error) => {
-            tracing::error!(task_id = %task.id, error = %error, "task failed");
-
-            // Временная ошибка: повтор через 5 секунд.
-            // Для постоянных ошибок нужен отдельный путь: DLQ + Term.
-            message
-                .ack_with(AckKind::Nak(Some(Duration::from_secs(5))))
-                .await?;
+        ExecutionOutcome::Retry { error, error_type } => {
+            if let Err(publish_error) = publish_event(
+                &environment.jetstream,
+                &environment.metadata,
+                &task.id,
+                attempt,
+                TaskEventType::Retrying,
+                json!({"error": error, "error_type": error_type}),
+            )
+            .await
+            {
+                message.ack_with(AckKind::Nak(Some(RETRY_DELAY))).await?;
+                return Err(publish_error);
+            }
+            message.ack_with(AckKind::Nak(Some(RETRY_DELAY))).await?;
+        }
+        ExecutionOutcome::Permanent(error) => {
+            return finish_permanent(message, environment, task, attempt, raw_payload, error).await;
         }
     }
-
     Ok(())
 }
 
-/// Пример обработчика. Реестр обработчиков и `spawn_blocking` — roadmap, Этап 5.
-async fn execute(task: &TaskEnvelope) -> Result<(), AnyError> {
-    match task.kind.as_str() {
-        "example.blocking" => {
-            let duration_ms = task
-                .payload
-                .get("duration_ms")
-                .and_then(serde_json::Value::as_u64)
-                .unwrap_or(0);
-            tokio::time::sleep(Duration::from_millis(duration_ms)).await;
-            Ok(())
-        }
-        other => Err(format!("unknown task kind: {other}").into()),
+async fn finish_permanent(
+    message: JsMessage,
+    environment: ExecutionEnvironment,
+    task: Task,
+    attempt: u32,
+    raw_payload: Vec<u8>,
+    error: String,
+) -> Result<(), AnyError> {
+    if let Err(publish_error) = publish_dlq(
+        &environment.jetstream,
+        &task.queue,
+        Some(&task.id),
+        attempt,
+        raw_payload,
+    )
+    .await
+    {
+        message.ack_with(AckKind::Nak(Some(RETRY_DELAY))).await?;
+        return Err(publish_error);
+    }
+    if let Err(publish_error) = publish_event(
+        &environment.jetstream,
+        &environment.metadata,
+        &task.id,
+        attempt,
+        TaskEventType::Failed,
+        json!({"error": error, "error_type": "permanent"}),
+    )
+    .await
+    {
+        message.ack_with(AckKind::Nak(Some(RETRY_DELAY))).await?;
+        return Err(publish_error);
+    }
+    message.ack_with(AckKind::Term).await?;
+    Ok(())
+}
+
+async fn terminate_invalid(
+    message: JsMessage,
+    error: impl std::fmt::Display,
+    payload: Vec<u8>,
+) -> Result<(), AnyError> {
+    tracing::warn!(error = %error, "invalid task message");
+    publish_dlq(&message.context, "invalid", None, 1, payload).await?;
+    message.ack_with(AckKind::Term).await?;
+    Ok(())
+}
+
+fn message_attempt(message: &JsMessage) -> u32 {
+    message
+        .info()
+        .ok()
+        .and_then(|info| u32::try_from(info.delivered).ok())
+        .map(|attempt| attempt.max(1))
+        .unwrap_or(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn task_error(error: TaskError) -> Result<Result<Value, TaskError>, JoinError> {
+        Ok(Err(error))
+    }
+
+    #[test]
+    fn maps_handler_errors_to_retry_or_dlq() {
+        assert!(matches!(
+            ExecutionOutcome::from_result(task_error(TaskError::Cancelled)),
+            ExecutionOutcome::Retry {
+                error_type: "cancelled",
+                ..
+            }
+        ));
+        assert!(matches!(
+            ExecutionOutcome::from_result(task_error(TaskError::Temporary("later".into()))),
+            ExecutionOutcome::Retry {
+                error_type: "temporary",
+                ..
+            }
+        ));
+        assert!(matches!(
+            ExecutionOutcome::from_result(task_error(TaskError::Permanent("bad".into()))),
+            ExecutionOutcome::Permanent(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn maps_panic_to_temporary_error() {
+        let result =
+            tokio::task::spawn_blocking(|| -> Result<Value, TaskError> { panic!("test panic") })
+                .await;
+        assert!(matches!(
+            ExecutionOutcome::from_result(result),
+            ExecutionOutcome::Retry {
+                error_type: "panic",
+                ..
+            }
+        ));
     }
 }

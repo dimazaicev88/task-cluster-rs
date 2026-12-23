@@ -1,0 +1,487 @@
+use contracts::task_cluster::v1::task_service_client::TaskServiceClient;
+use contracts::task_cluster::v1::{CancelTaskRequest, EnqueueRequest, GetTaskRequest};
+pub use contracts::task_cluster::v1::{
+    CancelTaskResponse, ListTasksRequest, ListTasksResponse, TaskAccepted, TaskEventType,
+    TaskState, TaskStatus, WatchTaskRequest, watch_response,
+};
+use futures_util::StreamExt;
+use serde_json::Value;
+use std::fmt::{Display, Formatter};
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+use tonic::metadata::MetadataValue;
+use tonic::transport::{Channel, Endpoint};
+use tonic::{Code, Request, Response, Status};
+
+#[derive(Debug, Clone)]
+pub struct ClientConfig {
+    pub grpc_addr: String,
+    pub api_token: String,
+    pub request_timeout: Duration,
+    pub max_retries: usize,
+}
+
+impl Default for ClientConfig {
+    fn default() -> Self {
+        Self {
+            grpc_addr: "127.0.0.1:50051".into(),
+            api_token: String::new(),
+            request_timeout: Duration::from_secs(10),
+            max_retries: 2,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct TaskSubmission {
+    pub queue: String,
+    pub kind: String,
+    pub payload: Value,
+    pub idempotency_key: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct WaitOptions {
+    pub timeout: Duration,
+}
+
+impl Default for WaitOptions {
+    fn default() -> Self {
+        Self {
+            timeout: Duration::from_secs(60),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum ClientError {
+    InvalidArgument(String),
+    Unauthenticated(String),
+    NotFound(String),
+    Conflict(String),
+    DeadlineExceeded(String),
+    Unavailable(String),
+    WaitTimeout,
+    Transport(String),
+    Rpc(Code, String),
+}
+
+impl Display for ClientError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidArgument(message)
+            | Self::Unauthenticated(message)
+            | Self::NotFound(message)
+            | Self::Conflict(message)
+            | Self::DeadlineExceeded(message)
+            | Self::Unavailable(message)
+            | Self::Transport(message) => formatter.write_str(message),
+            Self::WaitTimeout => formatter.write_str("timed out waiting for task completion"),
+            Self::Rpc(code, message) => write!(formatter, "gRPC {code}: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for ClientError {}
+
+impl From<Status> for ClientError {
+    fn from(status: Status) -> Self {
+        let message = status.message().to_string();
+        match status.code() {
+            Code::InvalidArgument => Self::InvalidArgument(message),
+            Code::Unauthenticated | Code::PermissionDenied => Self::Unauthenticated(message),
+            Code::NotFound => Self::NotFound(message),
+            Code::FailedPrecondition | Code::AlreadyExists | Code::Aborted => {
+                Self::Conflict(message)
+            }
+            Code::DeadlineExceeded => Self::DeadlineExceeded(message),
+            Code::Unavailable => Self::Unavailable(message),
+            code => Self::Rpc(code, message),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Connection {
+    config: Arc<ClientConfig>,
+    channel: Channel,
+    authorization: Option<MetadataValue<tonic::metadata::Ascii>>,
+}
+
+impl Connection {
+    fn new(config: ClientConfig) -> Result<Self, ClientError> {
+        if config.grpc_addr.trim().is_empty() {
+            return Err(ClientError::InvalidArgument(
+                "grpc_addr must not be empty".into(),
+            ));
+        }
+        if config.request_timeout.is_zero() {
+            return Err(ClientError::InvalidArgument(
+                "request_timeout must be greater than zero".into(),
+            ));
+        }
+        let address = if config.grpc_addr.contains("://") {
+            config.grpc_addr.clone()
+        } else {
+            format!("http://{}", config.grpc_addr)
+        };
+        let endpoint = Endpoint::from_shared(address)
+            .map_err(|error| ClientError::InvalidArgument(error.to_string()))?
+            .connect_timeout(config.request_timeout)
+            .timeout(config.request_timeout)
+            .tcp_keepalive(Some(Duration::from_secs(60)))
+            .http2_keep_alive_interval(Duration::from_secs(30))
+            .keep_alive_timeout(Duration::from_secs(10))
+            .keep_alive_while_idle(true);
+        let authorization = if config.api_token.is_empty() {
+            None
+        } else {
+            Some(
+                MetadataValue::try_from(format!("Bearer {}", config.api_token))
+                    .map_err(|error| ClientError::InvalidArgument(error.to_string()))?,
+            )
+        };
+        Ok(Self {
+            config: Arc::new(config),
+            channel: endpoint.connect_lazy(),
+            authorization,
+        })
+    }
+
+    fn client(&self) -> TaskServiceClient<Channel> {
+        TaskServiceClient::new(self.channel.clone())
+    }
+
+    fn request<T>(&self, message: T, with_timeout: bool) -> Request<T> {
+        let mut request = Request::new(message);
+        if let Some(authorization) = &self.authorization {
+            request
+                .metadata_mut()
+                .insert("authorization", authorization.clone());
+        }
+        if with_timeout {
+            request.set_timeout(self.config.request_timeout);
+        }
+        request
+    }
+
+    async fn unary<T, R, F, Fut>(
+        &self,
+        message: T,
+        retry: bool,
+        mut call: F,
+    ) -> Result<R, ClientError>
+    where
+        T: Clone,
+        F: FnMut(TaskServiceClient<Channel>, Request<T>) -> Fut,
+        Fut: Future<Output = Result<Response<R>, Status>>,
+    {
+        let attempts = if retry {
+            self.config.max_retries.saturating_add(1)
+        } else {
+            1
+        };
+        for attempt in 0..attempts {
+            let request = self.request(message.clone(), true);
+            match call(self.client(), request).await {
+                Ok(response) => return Ok(response.into_inner()),
+                Err(status) if retry && attempt + 1 < attempts && is_retryable(status.code()) => {
+                    tokio::time::sleep(retry_delay(attempt)).await;
+                }
+                Err(status) => return Err(status.into()),
+            }
+        }
+        unreachable!("retry loop always returns")
+    }
+}
+
+#[derive(Clone)]
+pub struct TaskClient {
+    connection: Connection,
+}
+
+impl TaskClient {
+    pub fn new(config: ClientConfig) -> Result<Self, ClientError> {
+        Ok(Self {
+            connection: Connection::new(config)?,
+        })
+    }
+
+    pub fn config(&self) -> &ClientConfig {
+        &self.connection.config
+    }
+
+    pub fn inspector(&self) -> TaskInspector {
+        TaskInspector {
+            connection: self.connection.clone(),
+        }
+    }
+
+    pub async fn enqueue(&self, submission: TaskSubmission) -> Result<TaskAccepted, ClientError> {
+        let retry = submission.idempotency_key.is_some();
+        let request = EnqueueRequest {
+            queue: submission.queue,
+            kind: submission.kind,
+            payload_json: serde_json::to_vec(&submission.payload)
+                .map_err(|error| ClientError::InvalidArgument(error.to_string()))?,
+            idempotency_key: submission.idempotency_key.unwrap_or_default(),
+        };
+        self.connection
+            .unary(request, retry, |mut client, request| async move {
+                client.enqueue(request).await
+            })
+            .await
+    }
+
+    pub async fn wait(
+        &self,
+        task_id: &str,
+        options: WaitOptions,
+    ) -> Result<TaskStatus, ClientError> {
+        if options.timeout.is_zero() {
+            return Err(ClientError::InvalidArgument(
+                "wait timeout must be greater than zero".into(),
+            ));
+        }
+        tokio::time::timeout(options.timeout, self.wait_inner(task_id))
+            .await
+            .map_err(|_| ClientError::WaitTimeout)?
+    }
+
+    async fn wait_inner(&self, task_id: &str) -> Result<TaskStatus, ClientError> {
+        let mut resume_after_event_id = None;
+        let mut retry_attempt = 0usize;
+        loop {
+            let request = WatchTaskRequest {
+                task_id: task_id.to_string(),
+                resume_after_event_id: resume_after_event_id.clone(),
+            };
+            let request = self.connection.request(request, false);
+            let stream = self.connection.client().watch(request).await;
+            let mut stream = match stream {
+                Ok(response) => response.into_inner(),
+                Err(status) if is_retryable(status.code()) => {
+                    reconnect_delay(&mut retry_attempt).await;
+                    continue;
+                }
+                Err(status) => return Err(status.into()),
+            };
+
+            loop {
+                match stream.next().await {
+                    Some(Ok(response)) => match response.message {
+                        Some(watch_response::Message::CurrentStatus(status))
+                            if is_terminal(status.status) =>
+                        {
+                            return Ok(status);
+                        }
+                        Some(watch_response::Message::Event(event)) => {
+                            resume_after_event_id = Some(event.event_id);
+                            if is_terminal_event(event.event_type) {
+                                return get_with_connection(&self.connection, task_id).await;
+                            }
+                        }
+                        _ => {}
+                    },
+                    Some(Err(status)) if is_retryable(status.code()) => break,
+                    Some(Err(status)) => return Err(status.into()),
+                    None => break,
+                }
+            }
+            reconnect_delay(&mut retry_attempt).await;
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct TaskInspector {
+    connection: Connection,
+}
+
+impl TaskInspector {
+    pub fn new(config: ClientConfig) -> Result<Self, ClientError> {
+        Ok(Self {
+            connection: Connection::new(config)?,
+        })
+    }
+
+    pub async fn get(&self, task_id: &str) -> Result<TaskStatus, ClientError> {
+        get_with_connection(&self.connection, task_id).await
+    }
+
+    pub async fn list(&self, filter: ListTasksRequest) -> Result<ListTasksResponse, ClientError> {
+        self.connection
+            .unary(filter, true, |mut client, request| async move {
+                client.list(request).await
+            })
+            .await
+    }
+
+    pub async fn cancel(&self, task_id: &str) -> Result<CancelTaskResponse, ClientError> {
+        let request = CancelTaskRequest {
+            task_id: task_id.to_string(),
+        };
+        self.connection
+            .unary(request, true, |mut client, request| async move {
+                client.cancel(request).await
+            })
+            .await
+    }
+}
+
+async fn get_with_connection(
+    connection: &Connection,
+    task_id: &str,
+) -> Result<TaskStatus, ClientError> {
+    let request = GetTaskRequest {
+        task_id: task_id.to_string(),
+    };
+    connection
+        .unary(request, true, |mut client, request| async move {
+            client.get(request).await
+        })
+        .await
+}
+
+fn is_retryable(code: Code) -> bool {
+    matches!(
+        code,
+        Code::Unavailable | Code::DeadlineExceeded | Code::ResourceExhausted
+    )
+}
+
+fn retry_delay(attempt: usize) -> Duration {
+    let multiplier = 1u64 << attempt.min(5);
+    Duration::from_millis((50 * multiplier).min(1_000))
+}
+
+async fn reconnect_delay(attempt: &mut usize) {
+    tokio::time::sleep(retry_delay(*attempt)).await;
+    *attempt = attempt.saturating_add(1);
+}
+
+fn is_terminal(status: i32) -> bool {
+    matches!(
+        TaskState::try_from(status).unwrap_or(TaskState::Unspecified),
+        TaskState::Succeeded | TaskState::Failed | TaskState::Archived
+    )
+}
+
+fn is_terminal_event(event_type: i32) -> bool {
+    matches!(
+        TaskEventType::try_from(event_type).unwrap_or(TaskEventType::Unspecified),
+        TaskEventType::Succeeded | TaskEventType::Failed
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_safe_status_codes_are_retried() {
+        assert!(is_retryable(Code::Unavailable));
+        assert!(is_retryable(Code::DeadlineExceeded));
+        assert!(!is_retryable(Code::InvalidArgument));
+        assert!(!is_retryable(Code::NotFound));
+        assert!(!is_retryable(Code::Unauthenticated));
+    }
+
+    #[test]
+    fn maps_typed_errors() {
+        assert!(matches!(
+            ClientError::from(Status::not_found("missing")),
+            ClientError::NotFound(_)
+        ));
+        assert!(matches!(
+            ClientError::from(Status::failed_precondition("terminal")),
+            ClientError::Conflict(_)
+        ));
+        assert!(matches!(
+            ClientError::from(Status::unauthenticated("token")),
+            ClientError::Unauthenticated(_)
+        ));
+    }
+
+    #[test]
+    fn terminal_states_complete_wait() {
+        for status in [TaskState::Succeeded, TaskState::Failed, TaskState::Archived] {
+            assert!(is_terminal(status as i32));
+        }
+        assert!(!is_terminal(TaskState::Running as i32));
+    }
+
+    #[test]
+    fn rejects_invalid_client_configuration() {
+        let error = TaskClient::new(ClientConfig {
+            request_timeout: Duration::ZERO,
+            ..Default::default()
+        })
+        .err()
+        .unwrap();
+        assert!(matches!(error, ClientError::InvalidArgument(_)));
+    }
+
+    #[tokio::test]
+    async fn retries_transient_unary_calls_with_auth_metadata() {
+        let connection = Connection::new(ClientConfig {
+            api_token: "secret".into(),
+            max_retries: 1,
+            ..Default::default()
+        })
+        .unwrap();
+        let request = EnqueueRequest {
+            queue: "default".into(),
+            kind: "example.echo".into(),
+            payload_json: b"{}".to_vec(),
+            idempotency_key: "stable-key".into(),
+        };
+        let mut calls = 0usize;
+        let accepted = connection
+            .unary(request, true, |_client, request| {
+                assert_eq!(
+                    request
+                        .metadata()
+                        .get("authorization")
+                        .unwrap()
+                        .to_str()
+                        .unwrap(),
+                    "Bearer secret"
+                );
+                calls += 1;
+                let attempt = calls;
+                async move {
+                    if attempt == 1 {
+                        Err(Status::unavailable("temporary"))
+                    } else {
+                        Ok(Response::new(TaskAccepted {
+                            task_id: "task-1".into(),
+                            status: TaskState::Pending as i32,
+                        }))
+                    }
+                }
+            })
+            .await
+            .unwrap();
+        assert_eq!(accepted.task_id, "task-1");
+        assert_eq!(calls, 2);
+    }
+
+    #[tokio::test]
+    async fn does_not_retry_when_retry_is_not_safe() {
+        let connection = Connection::new(ClientConfig::default()).unwrap();
+        let request = GetTaskRequest {
+            task_id: "task-1".into(),
+        };
+        let mut calls = 0usize;
+        let result: Result<TaskStatus, ClientError> = connection
+            .unary(request, false, |_client, _request| {
+                calls += 1;
+                async move { Err(Status::unavailable("unknown result")) }
+            })
+            .await;
+        assert!(matches!(result, Err(ClientError::Unavailable(_))));
+        assert_eq!(calls, 1);
+    }
+}

@@ -15,7 +15,6 @@ pub struct CentrifugoPublisher {
     subscriptions: Subscriptions,
 }
 impl CentrifugoPublisher {
-
     /// Подключается к Centrifugo. Если URL пустой — возвращает
     /// отключённый (no-op) издатель. Токен опционален.
     pub async fn connect(url: &str, token: &str) -> AppResult<Self> {

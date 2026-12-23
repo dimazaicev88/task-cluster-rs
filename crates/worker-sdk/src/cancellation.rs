@@ -1,0 +1,118 @@
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CancelledExecution {
+    pub execution_id: Uuid,
+    pub attempt: u32,
+}
+
+struct ActiveExecution {
+    token: CancellationToken,
+    attempt: u32,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct CancellationRegistry {
+    executions: Arc<Mutex<HashMap<String, HashMap<Uuid, ActiveExecution>>>>,
+}
+
+impl CancellationRegistry {
+    pub fn register(&self, task_id: &str, attempt: u32) -> (Uuid, CancellationToken) {
+        let execution_id = Uuid::now_v7();
+        let token = CancellationToken::new();
+        self.executions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .entry(task_id.to_string())
+            .or_default()
+            .insert(
+                execution_id,
+                ActiveExecution {
+                    token: token.clone(),
+                    attempt,
+                },
+            );
+        (execution_id, token)
+    }
+
+    pub fn remove(&self, task_id: &str, execution_id: Uuid) {
+        let mut executions = self
+            .executions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(executions_for_task) = executions.get_mut(task_id) {
+            executions_for_task.remove(&execution_id);
+            if executions_for_task.is_empty() {
+                executions.remove(task_id);
+            }
+        }
+    }
+
+    pub fn cancel(&self, task_id: &str) -> Vec<CancelledExecution> {
+        let executions = self
+            .executions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        executions
+            .get(task_id)
+            .into_iter()
+            .flat_map(|executions| executions.iter())
+            .map(|(execution_id, execution)| {
+                execution.token.cancel();
+                CancelledExecution {
+                    execution_id: *execution_id,
+                    attempt: execution.attempt,
+                }
+            })
+            .collect()
+    }
+
+    pub fn cancel_all(&self) {
+        let executions = self
+            .executions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        for execution in executions.values().flat_map(HashMap::values) {
+            execution.token.cancel();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_task_executions_do_not_replace_each_other() {
+        let registry = CancellationRegistry::default();
+        let (first_id, first) = registry.register("task", 1);
+        let (second_id, second) = registry.register("task", 2);
+
+        let mut cancelled = registry.cancel("task");
+        cancelled.sort_by_key(|execution| execution.execution_id);
+        assert_eq!(cancelled.len(), 2);
+        assert!(first.is_cancelled());
+        assert!(second.is_cancelled());
+
+        registry.remove("task", first_id);
+        assert!(
+            registry
+                .cancel("task")
+                .iter()
+                .any(|execution| { execution.execution_id == second_id && execution.attempt == 2 })
+        );
+        registry.remove("task", second_id);
+        assert!(registry.cancel("task").is_empty());
+    }
+
+    #[test]
+    fn unknown_task_is_ignored() {
+        let registry = CancellationRegistry::default();
+        assert!(registry.cancel("unknown").is_empty());
+    }
+}

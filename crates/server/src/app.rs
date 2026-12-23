@@ -55,14 +55,14 @@ pub async fn run(config: &ServerConfig) -> AppResult<()> {
         state.workers.clone(),
         state.metrics.clone(),
     ));
-    
+
     let nats = state.nats.clone();
     tasks.spawn(async move {
         dlq_manager::run(nats)
             .await
             .map_err(|error| AppError::Internal(error.to_string()))
     });
-    
+
     let http_router = api::router(state.clone());
     tasks.spawn(async move {
         axum::serve(http_listener, http_router)
