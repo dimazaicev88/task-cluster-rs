@@ -1,0 +1,26 @@
+[Unit]
+Description=Task Cluster worker %i
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=taskcluster
+Group=taskcluster
+EnvironmentFile=/etc/taskcluster-worker/worker.env
+EnvironmentFile=-/etc/taskcluster-worker/%i/version.env
+StateDirectory=taskcluster-worker/%i
+ExecStart=/bin/sh -c 'INSTANCE="%i"; WORKER_QUEUE="$${INSTANCE%%:*}"; WORKER_REPLICA="$${INSTANCE##*:}"; WORKER_ID="$$(hostname)-$${WORKER_QUEUE}-$${WORKER_REPLICA}"; WORKER_UPDATE_REQUEST_PATH="/var/lib/taskcluster-worker/%i/update.json"; export WORKER_QUEUE WORKER_REPLICA WORKER_ID WORKER_UPDATE_REQUEST_PATH; exec /opt/taskcluster/instances/%i/worker /etc/taskcluster-worker/config.toml'
+Restart=always
+RestartSec=5s
+TimeoutStopSec=60s
+KillSignal=SIGTERM
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/taskcluster-worker/%i
+
+[Install]
+WantedBy=multi-user.target

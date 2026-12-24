@@ -1,0 +1,121 @@
+{
+  "title": "Task Cluster / Operations",
+  "uid": "task-cluster-operations",
+  "schemaVersion": 41,
+  "version": 1,
+  "refresh": "10s",
+  "time": {"from": "now-6h", "to": "now"},
+  "tags": ["task-cluster"],
+  "templating": {
+    "list": [
+      {
+        "name": "DS_PROMETHEUS",
+        "type": "datasource",
+        "query": "prometheus",
+        "label": "Prometheus"
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Tasks / second",
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+      "fieldConfig": {"defaults": {"unit": "ops"}, "overrides": []},
+      "targets": [
+        {"refId": "A", "expr": "sum(rate(tasks_received_total[5m]))", "legendFormat": "received"},
+        {"refId": "B", "expr": "sum(rate(tasks_published_total[5m]))", "legendFormat": "published"},
+        {"refId": "C", "expr": "sum(rate(tasks_succeeded_total[5m]))", "legendFormat": "succeeded"},
+        {"refId": "D", "expr": "sum(rate(tasks_failed_total[5m]))", "legendFormat": "failed"},
+        {"refId": "E", "expr": "sum(rate(tasks_retried_total[5m]))", "legendFormat": "retried"}
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "gRPC latency p95 / p99",
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
+      "targets": [
+        {"refId": "A", "expr": "histogram_quantile(0.95, sum by (le, method) (rate(grpc_request_duration_seconds_bucket[5m])))", "legendFormat": "{{method}} p95"},
+        {"refId": "B", "expr": "histogram_quantile(0.99, sum by (le, method) (rate(grpc_request_duration_seconds_bucket[5m])))", "legendFormat": "{{method}} p99"}
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "gRPC requests and errors",
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
+      "fieldConfig": {"defaults": {"unit": "reqps"}, "overrides": []},
+      "targets": [
+        {"refId": "A", "expr": "sum by (method) (rate(grpc_requests_total[5m]))", "legendFormat": "{{method}}"},
+        {"refId": "B", "expr": "sum by (method) (rate(grpc_requests_total{code!=\"Ok\"}[5m]))", "legendFormat": "{{method}} errors"}
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Watch streams / events",
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
+      "fieldConfig": {"defaults": {}, "overrides": []},
+      "targets": [
+        {"refId": "A", "expr": "grpc_active_streams", "legendFormat": "active streams"},
+        {"refId": "B", "expr": "rate(grpc_stream_events_total[5m])", "legendFormat": "events/s"}
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Workers",
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 16},
+      "fieldConfig": {"defaults": {}, "overrides": []},
+      "targets": [
+        {"refId": "A", "expr": "worker_in_flight", "legendFormat": "in flight"},
+        {"refId": "B", "expr": "worker_concurrency", "legendFormat": "capacity"},
+        {"refId": "C", "expr": "rate(worker_heartbeat_total[5m])", "legendFormat": "heartbeats/s"}
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Outbox and projector",
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 16},
+      "fieldConfig": {"defaults": {}, "overrides": []},
+      "targets": [
+        {"refId": "A", "expr": "outbox_pending", "legendFormat": "outbox pending"},
+        {"refId": "B", "expr": "event_projector_lag", "legendFormat": "projector lag"}
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Server RSS",
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 24},
+      "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
+      "targets": [
+        {"refId": "A", "expr": "process_resident_memory_bytes", "legendFormat": "RSS"}
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "NATS reliability",
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 24},
+      "fieldConfig": {"defaults": {"unit": "ops"}, "overrides": []},
+      "targets": [
+        {"refId": "A", "expr": "rate(nats_reconnects_total[5m])", "legendFormat": "reconnects/s"},
+        {"refId": "B", "expr": "rate(jetstream_redeliveries_total[5m])", "legendFormat": "redeliveries/s"},
+        {"refId": "C", "expr": "rate(outbox_publish_errors_total[5m])", "legendFormat": "publish errors/s"}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,88 @@
+listen: 0.0.0.0:4222
+http: 0.0.0.0:8222
+
+jetstream {
+  store_dir: "/data"
+}
+
+tls {
+  cert_file: "/etc/nats/tls/server.crt"
+  key_file: "/etc/nats/tls/server.key"
+  ca_file: "/etc/nats/tls/ca.crt"
+  verify: false
+}
+
+authorization {
+  users = [
+    {
+      user: "$NATS_SERVER_USER"
+      password: "$NATS_SERVER_PASSWORD"
+      permissions: {
+        publish: {
+          allow: [
+            "jobs.submit.>",
+            "tasks.cancel",
+            "workers.update",
+            "workers.update.*",
+            "tasks.events.>",
+            "jobs.dlq.>",
+            "$JS.API.STREAM.INFO.>",
+            "$JS.API.STREAM.MSG.GET.JOBS_DLQ",
+            "$JS.API.STREAM.MSG.DELETE.JOBS",
+            "$JS.API.CONSUMER.INFO.TASK_EVENTS.SERVER_EVENT_PROJECTOR",
+            "$JS.API.CONSUMER.CREATE.TASK_EVENTS.SERVER_EVENT_PROJECTOR",
+            "$JS.API.CONSUMER.MSG.NEXT.TASK_EVENTS.SERVER_EVENT_PROJECTOR"
+          ]
+        }
+        subscribe: {
+          allow: [
+            "workers.heartbeat.*",
+            "$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.JOBS.*",
+            "_INBOX.>"
+          ]
+        }
+        allow_responses: true
+      }
+    },
+    {
+      user: "$NATS_PROVISION_USER"
+      password: "$NATS_PROVISION_PASSWORD"
+      permissions: {
+        publish: { allow: ["$JS.API.>"] }
+        subscribe: { allow: ["_INBOX.>"] }
+        allow_responses: true
+      }
+    },
+    {
+      user: "$NATS_WORKER_USER"
+      password: "$NATS_WORKER_PASSWORD"
+      permissions: {
+        publish: {
+          allow: [
+            "tasks.events.>",
+            "workers.heartbeat.$NATS_WORKER_ID",
+            "$JS.API.STREAM.INFO.JOBS",
+            "$JS.API.CONSUMER.INFO.JOBS.$NATS_WORKER_CONSUMER",
+            "$JS.API.CONSUMER.MSG.NEXT.JOBS.$NATS_WORKER_CONSUMER"
+          ]
+          deny: [
+            "$JS.API.STREAM.CREATE.>",
+            "$JS.API.STREAM.UPDATE.>",
+            "$JS.API.STREAM.DELETE.>",
+            "$JS.API.CONSUMER.CREATE.>",
+            "$JS.API.CONSUMER.DELETE.>"
+          ]
+        }
+        subscribe: {
+          allow: [
+            "tasks.cancel",
+            "workers.update",
+            "workers.update.$NATS_WORKER_ID",
+            "_INBOX.>"
+          ]
+        }
+        allow_responses: true
+      }
+    }
+  ]
+}

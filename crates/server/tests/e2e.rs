@@ -42,6 +42,10 @@ async fn stage4_end_to_end() {
         grpc_addr: grpc_addr.clone(),
         grpc_tls_cert: String::new(),
         grpc_tls_key: String::new(),
+        grpc_max_decoding_message_size: 4 * 1024 * 1024,
+        grpc_max_encoding_message_size: 4 * 1024 * 1024,
+        grpc_max_concurrent_streams: 256,
+        grpc_stream_timeout: "1h".parse().unwrap(),
         api_token: String::new(),
         centrifugo_url: centrifugo_url.clone(),
         centrifugo_api_token: String::new(),
@@ -49,6 +53,7 @@ async fn stage4_end_to_end() {
         database_url: database_url.clone(),
         nats_replicas: 1,
         nats_jobs_max_bytes: -1,
+        nats_queues: String::new(),
         shutdown_timeout: common::duration::EnvDuration(Duration::from_secs(5)),
         log_format: "json".into(),
     };
@@ -82,6 +87,7 @@ async fn stage4_end_to_end() {
         .send()
         .await
         .unwrap();
+
     assert_eq!(created.status(), 202);
     let created: Value = created.json().await.unwrap();
     let task_id = created["task_id"].as_str().unwrap().to_string();
@@ -95,6 +101,7 @@ async fn stage4_end_to_end() {
         .send()
         .await
         .unwrap();
+
     let repeated: Value = repeated.json().await.unwrap();
     assert_eq!(repeated["task_id"], task_id);
 
@@ -358,6 +365,9 @@ async fn stage4_end_to_end() {
         .unwrap();
     assert!(metrics.contains("tasks_received_total"));
     assert!(metrics.contains("worker_in_flight"));
+    assert!(metrics.contains("grpc_requests_total{method=\"Enqueue\",code=\"Ok\"}"));
+    assert!(metrics.contains("grpc_request_duration_seconds_bucket{method=\"Get\""));
+    assert!(metrics.contains("grpc_active_streams 0"));
 
     drop(app_guard);
     pool.close().await;

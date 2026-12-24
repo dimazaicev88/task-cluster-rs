@@ -5,10 +5,11 @@ use crate::domain::AppError;
 use crate::state::AppState;
 use contracts::task_cluster::v1::task_service_server::TaskServiceServer;
 use contracts::task_cluster::v1::worker_service_server::WorkerServiceServer;
+use std::future::Future;
 use std::net::SocketAddr;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tonic::transport::{Identity, ServerTlsConfig};
-use tonic::{Request, Status};
+use tonic::{Code, Request, Response, Status};
 
 /// Запускает gRPC-сервер с сервисами задач и воркеров.
 ///
@@ -26,8 +27,10 @@ pub async fn serve(state: AppState, address: SocketAddr) -> Result<(), AppError>
     let task_interceptor = interceptor(token.clone());
     let worker_interceptor = interceptor(token);
 
+    let max_decoding = state.config.grpc_max_decoding_message_size;
+    let max_encoding = state.config.grpc_max_encoding_message_size;
     let mut builder = tonic::transport::Server::builder()
-        .max_concurrent_streams(256)
+        .max_concurrent_streams(state.config.grpc_max_concurrent_streams)
         .http2_keepalive_interval(Some(Duration::from_secs(30)))
         .http2_keepalive_timeout(Some(Duration::from_secs(10)))
         .tcp_keepalive(Some(Duration::from_secs(60)));
@@ -51,17 +54,41 @@ pub async fn serve(state: AppState, address: SocketAddr) -> Result<(), AppError>
     }
 
     builder
-        .add_service(TaskServiceServer::with_interceptor(
-            task_service,
+        .add_service(tonic::service::interceptor::InterceptedService::new(
+            TaskServiceServer::new(task_service)
+                .max_decoding_message_size(max_decoding)
+                .max_encoding_message_size(max_encoding),
             task_interceptor,
         ))
-        .add_service(WorkerServiceServer::with_interceptor(
-            worker_service,
+        .add_service(tonic::service::interceptor::InterceptedService::new(
+            WorkerServiceServer::new(worker_service)
+                .max_decoding_message_size(max_decoding)
+                .max_encoding_message_size(max_encoding),
             worker_interceptor,
         ))
         .serve(address)
         .await
         .map_err(|error| AppError::Internal(error.to_string()))
+}
+
+pub async fn measure<T, F>(
+    state: &AppState,
+    method: &'static str,
+    operation: F,
+) -> Result<Response<T>, Status>
+where
+    F: Future<Output = Result<Response<T>, Status>>,
+{
+    let started = Instant::now();
+    let result = operation.await;
+    let code = result
+        .as_ref()
+        .map(|_| Code::Ok)
+        .unwrap_or_else(|status| status.code());
+    state
+        .metrics
+        .record_grpc_request(method, started.elapsed(), code);
+    result
 }
 
 /// Строит интерсептор авторизации: при непустом токене требует

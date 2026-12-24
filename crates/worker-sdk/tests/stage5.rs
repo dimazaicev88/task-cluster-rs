@@ -93,6 +93,10 @@ async fn stage5_rust_sdk_end_to_end() {
         grpc_addr: grpc_addr.clone(),
         grpc_tls_cert: String::new(),
         grpc_tls_key: String::new(),
+        grpc_max_decoding_message_size: 4 * 1024 * 1024,
+        grpc_max_encoding_message_size: 4 * 1024 * 1024,
+        grpc_max_concurrent_streams: 256,
+        grpc_stream_timeout: "1h".parse().unwrap(),
         api_token: api_token.into(),
         centrifugo_url: String::new(),
         centrifugo_api_token: String::new(),
@@ -100,6 +104,7 @@ async fn stage5_rust_sdk_end_to_end() {
         database_url,
         nats_replicas: 1,
         nats_jobs_max_bytes: -1,
+        nats_queues: String::new(),
         shutdown_timeout: "5s".parse().unwrap(),
         log_format: "json".into(),
     };
@@ -138,6 +143,7 @@ async fn stage5_rust_sdk_end_to_end() {
         api_token: api_token.into(),
         request_timeout: Duration::from_secs(3),
         max_retries: 3,
+        ..Default::default()
     })
     .unwrap();
     let inspector = client.inspector();

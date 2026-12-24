@@ -26,6 +26,10 @@ async fn stage7_worker_updates_are_filtered_and_best_effort() {
         grpc_addr: "127.0.0.1:18481".into(),
         grpc_tls_cert: String::new(),
         grpc_tls_key: String::new(),
+        grpc_max_decoding_message_size: 4 * 1024 * 1024,
+        grpc_max_encoding_message_size: 4 * 1024 * 1024,
+        grpc_max_concurrent_streams: 256,
+        grpc_stream_timeout: "1h".parse().unwrap(),
         api_token: String::new(),
         centrifugo_url: String::new(),
         centrifugo_api_token: String::new(),
@@ -33,6 +37,7 @@ async fn stage7_worker_updates_are_filtered_and_best_effort() {
         database_url,
         nats_replicas: 1,
         nats_jobs_max_bytes: -1,
+        nats_queues: String::new(),
         shutdown_timeout: "5s".parse().unwrap(),
         log_format: "json".into(),
     };

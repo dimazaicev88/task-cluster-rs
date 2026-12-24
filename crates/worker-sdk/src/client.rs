@@ -11,7 +11,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 use tonic::metadata::MetadataValue;
-use tonic::transport::{Channel, Endpoint};
+use tonic::transport::{Certificate, Channel, ClientTlsConfig, Endpoint};
 use tonic::{Code, Request, Response, Status};
 
 #[derive(Debug, Clone)]
@@ -20,6 +20,10 @@ pub struct ClientConfig {
     pub api_token: String,
     pub request_timeout: Duration,
     pub max_retries: usize,
+    pub tls_ca_cert: String,
+    pub tls_domain: String,
+    pub max_decoding_message_size: usize,
+    pub max_encoding_message_size: usize,
 }
 
 impl Default for ClientConfig {
@@ -29,6 +33,10 @@ impl Default for ClientConfig {
             api_token: String::new(),
             request_timeout: Duration::from_secs(10),
             max_retries: 2,
+            tls_ca_cert: String::new(),
+            tls_domain: String::new(),
+            max_decoding_message_size: 4 * 1024 * 1024,
+            max_encoding_message_size: 4 * 1024 * 1024,
         }
     }
 }
@@ -45,7 +53,6 @@ pub struct TaskSubmission {
 pub struct WaitOptions {
     pub timeout: Duration,
 }
-
 impl Default for WaitOptions {
     fn default() -> Self {
         Self {
@@ -105,7 +112,8 @@ impl From<Status> for ClientError {
 #[derive(Clone)]
 struct Connection {
     config: Arc<ClientConfig>,
-    channel: Channel,
+    endpoint: Endpoint,
+    channel: Arc<tokio::sync::OnceCell<Channel>>,
     authorization: Option<MetadataValue<tonic::metadata::Ascii>>,
 }
 
@@ -126,7 +134,13 @@ impl Connection {
         } else {
             format!("http://{}", config.grpc_addr)
         };
-        let endpoint = Endpoint::from_shared(address)
+        if config.max_decoding_message_size == 0 || config.max_encoding_message_size == 0 {
+            return Err(ClientError::InvalidArgument(
+                "gRPC message size limits must be greater than zero".into(),
+            ));
+        }
+        let tls_enabled = address.starts_with("https://");
+        let mut endpoint = Endpoint::from_shared(address)
             .map_err(|error| ClientError::InvalidArgument(error.to_string()))?
             .connect_timeout(config.request_timeout)
             .timeout(config.request_timeout)
@@ -134,6 +148,24 @@ impl Connection {
             .http2_keep_alive_interval(Duration::from_secs(30))
             .keep_alive_timeout(Duration::from_secs(10))
             .keep_alive_while_idle(true);
+        if tls_enabled {
+            let mut tls = ClientTlsConfig::new().with_enabled_roots();
+            if !config.tls_ca_cert.is_empty() {
+                let ca = std::fs::read(&config.tls_ca_cert).map_err(|error| {
+                    ClientError::InvalidArgument(format!(
+                        "can't read TLS CA certificate {}: {error}",
+                        config.tls_ca_cert
+                    ))
+                })?;
+                tls = tls.ca_certificate(Certificate::from_pem(ca));
+            }
+            if !config.tls_domain.is_empty() {
+                tls = tls.domain_name(&config.tls_domain);
+            }
+            endpoint = endpoint
+                .tls_config(tls)
+                .map_err(|error| ClientError::InvalidArgument(error.to_string()))?;
+        }
         let authorization = if config.api_token.is_empty() {
             None
         } else {
@@ -144,13 +176,22 @@ impl Connection {
         };
         Ok(Self {
             config: Arc::new(config),
-            channel: endpoint.connect_lazy(),
+            endpoint,
+            channel: Arc::new(tokio::sync::OnceCell::new()),
             authorization,
         })
     }
 
-    fn client(&self) -> TaskServiceClient<Channel> {
-        TaskServiceClient::new(self.channel.clone())
+    async fn client(&self) -> Result<TaskServiceClient<Channel>, ClientError> {
+        let endpoint = self.endpoint.clone();
+        let channel = self
+            .channel
+            .get_or_try_init(|| endpoint.connect())
+            .await
+            .map_err(|error| ClientError::Transport(format!("{error:?}")))?;
+        Ok(TaskServiceClient::new(channel.clone())
+            .max_decoding_message_size(self.config.max_decoding_message_size)
+            .max_encoding_message_size(self.config.max_encoding_message_size))
     }
 
     fn request<T>(&self, message: T, with_timeout: bool) -> Request<T> {
@@ -184,7 +225,15 @@ impl Connection {
         };
         for attempt in 0..attempts {
             let request = self.request(message.clone(), true);
-            match call(self.client(), request).await {
+            let client = match self.client().await {
+                Ok(client) => client,
+                Err(_) if retry && attempt + 1 < attempts => {
+                    tokio::time::sleep(retry_delay(attempt)).await;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            match call(client, request).await {
                 Ok(response) => return Ok(response.into_inner()),
                 Err(status) if retry && attempt + 1 < attempts && is_retryable(status.code()) => {
                     tokio::time::sleep(retry_delay(attempt)).await;
@@ -258,7 +307,14 @@ impl TaskClient {
                 resume_after_event_id: resume_after_event_id.clone(),
             };
             let request = self.connection.request(request, false);
-            let stream = self.connection.client().watch(request).await;
+            let stream = match self.connection.client().await {
+                Ok(mut client) => client.watch(request).await,
+                Err(ClientError::Transport(_)) => {
+                    reconnect_delay(&mut retry_attempt).await;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
             let mut stream = match stream {
                 Ok(response) => response.into_inner(),
                 Err(status) if is_retryable(status.code()) => {
@@ -434,6 +490,10 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
+        connection
+            .channel
+            .set(Endpoint::from_static("http://127.0.0.1:50051").connect_lazy())
+            .unwrap();
         let request = EnqueueRequest {
             queue: "default".into(),
             kind: "example.echo".into(),
@@ -474,6 +534,10 @@ mod tests {
     #[tokio::test]
     async fn does_not_retry_when_retry_is_not_safe() {
         let connection = Connection::new(ClientConfig::default()).unwrap();
+        connection
+            .channel
+            .set(Endpoint::from_static("http://127.0.0.1:50051").connect_lazy())
+            .unwrap();
         let request = GetTaskRequest {
             task_id: "task-1".into(),
         };

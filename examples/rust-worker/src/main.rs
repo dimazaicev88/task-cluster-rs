@@ -14,6 +14,8 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let _producer = TaskClient::new(ClientConfig {
         grpc_addr: std::env::var("SERVER_GRPC_ADDR").unwrap_or_else(|_| "127.0.0.1:50051".into()),
         api_token: std::env::var("SERVER_API_TOKEN").unwrap_or_default(),
+        tls_ca_cert: std::env::var("SERVER_GRPC_TLS_CA_CERT").unwrap_or_default(),
+        tls_domain: std::env::var("SERVER_GRPC_TLS_DOMAIN").unwrap_or_default(),
         ..Default::default()
     })?;
 

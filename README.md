@@ -42,8 +42,9 @@ docker compose -f deploy/docker-compose.yaml up --build
 
 Воркер читает настройки из TOML-файла (в compose —
 [deploy/rust-worker.config.toml](deploy/rust-worker.config.toml), монтируется в
-контейнер): очередь, concurrency и остальные параметры. Durable-консьюмер очереди
-воркер создаёт сам при подключении, лимиты рассчитываются от его concurrency.
+контейнер): очередь, concurrency и остальные параметры. В локальном профиле
+durable-консьюмер создаётся воркером. В production consumer создаёт `server provision`
+по суммарной ёмкости из `NATS_QUEUES`, а воркер запускается с `WORKER_CREATE_CONSUMER=false`.
 Пример файла со всеми опциями — [examples/rust-worker/config.toml](examples/rust-worker/config.toml).
 
 Поднимаются NATS (с JetStream), PostgreSQL, одноразовый `provision`,
@@ -52,3 +53,14 @@ docker compose -f deploy/docker-compose.yaml up --build
 ```bash
 docker compose -f deploy/docker-compose.yaml up --scale rust-worker=4
 ```
+
+## Эксплуатация
+
+[Systemd/LXC runbook](deploy/RUNBOOK.md) описывает именование очередей, реплики,
+NATS TLS и отдельные роли server/worker/provision, gRPC TLS, самообновление с
+подтверждением heartbeat и откатом, добавление новых `kind` на Rust/Go, dashboard
+и staging-нагрузочные проверки. Примеры окружения находятся в
+`deploy/server.env.example`, `deploy/provision.env.example` и `deploy/lxc/`.
+
+Grafana dashboard: `deploy/grafana/dashboards/task-cluster.json`.
+gRPC/REST benchmark: `cargo run --release -p taskcluster-load --bin grpc_benchmark`.

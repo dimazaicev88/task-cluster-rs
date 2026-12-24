@@ -1,0 +1,5 @@
+# HOST QUEUE REPLICA [CONCURRENCY]
+# Repeat with distinct hosts/replicas until the file contains exactly 2000 workers.
+root@lxc-001.example.net default 1 1
+root@lxc-002.example.net default 1 1
+root@lxc-003.example.net autotest-staging 1 5

@@ -66,6 +66,12 @@ pub struct WorkerConfig {
     #[serde(default)]
     pub queues: Vec<QueueConfig>,
 
+    #[serde(default = "default_create_consumer")]
+    pub create_consumer: bool,
+
+    #[serde(default)]
+    pub update_request_path: String,
+
     #[serde(default = "default_ack_wait", deserialize_with = "de_duration")]
     pub ack_wait: EnvDuration,
 
@@ -95,6 +101,8 @@ impl Default for WorkerConfig {
             consumer: String::new(),
             concurrency: default_concurrency(),
             queues: Vec::new(),
+            create_consumer: default_create_consumer(),
+            update_request_path: String::new(),
             ack_wait: default_ack_wait(),
             heartbeat_interval: default_heartbeat_interval(),
             shutdown_timeout: default_shutdown_timeout(),
@@ -111,6 +119,7 @@ impl WorkerConfig {
             .map_err(|e| format!("can't read config file {}: {e}", path.display()))?;
         let mut config: Self =
             toml::from_str(&content).map_err(|e| format!("invalid config file: {e}"))?;
+        config.apply_environment()?;
 
         if config.worker_id.is_empty() {
             config.worker_id = default_worker_id();
@@ -120,6 +129,44 @@ impl WorkerConfig {
         }
         config.validate()?;
         Ok(config)
+    }
+
+    fn apply_environment(&mut self) -> Result<(), String> {
+        if let Some(value) = nonempty_env("NATS_URL") {
+            self.nats_url = value;
+        }
+        if let Some(value) = nonempty_env("WORKER_ID") {
+            self.worker_id = value;
+        }
+        if let Some(value) = nonempty_env("WORKER_QUEUE") {
+            if !self.queues.is_empty() {
+                return Err("WORKER_QUEUE cannot be combined with [[queues]]".into());
+            }
+            self.queue = value;
+            self.consumer.clear();
+        }
+        if let Some(value) = nonempty_env("WORKER_CONCURRENCY") {
+            self.concurrency = value
+                .parse()
+                .map_err(|_| "WORKER_CONCURRENCY must be an integer".to_string())?;
+        }
+        if let Some(value) = nonempty_env("WORKER_VERSION") {
+            self.version = value;
+        }
+        if let Some(value) = nonempty_env("WORKER_SHUTDOWN_TIMEOUT") {
+            self.shutdown_timeout = value.parse()?;
+        }
+        if let Some(value) = nonempty_env("WORKER_UPDATE_REQUEST_PATH") {
+            self.update_request_path = value;
+        }
+        if let Some(value) = nonempty_env("WORKER_CREATE_CONSUMER") {
+            self.create_consumer = match value.as_str() {
+                "true" | "1" => true,
+                "false" | "0" => false,
+                _ => return Err("WORKER_CREATE_CONSUMER must be true or false".into()),
+            };
+        }
+        Ok(())
     }
 
     pub fn resolved_queues(&self) -> Vec<QueueConfig> {
@@ -165,6 +212,11 @@ impl WorkerConfig {
         }
         if self.version.trim().is_empty() {
             return Err("version must not be empty".into());
+        }
+        if !self.update_request_path.is_empty()
+            && !Path::new(&self.update_request_path).is_absolute()
+        {
+            return Err("update_request_path must be absolute".into());
         }
 
         let queues = self.resolved_queues();
@@ -212,6 +264,12 @@ impl WorkerConfig {
     }
 }
 
+fn nonempty_env(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+}
+
 fn default_worker_id() -> String {
     std::env::var("HOSTNAME")
         .ok()
@@ -236,6 +294,10 @@ fn default_queue() -> String {
 
 fn default_concurrency() -> usize {
     1
+}
+
+fn default_create_consumer() -> bool {
+    true
 }
 
 fn default_ack_wait() -> EnvDuration {
@@ -301,6 +363,8 @@ mod tests {
         assert_eq!(config.heartbeat_interval.0, Duration::from_secs(5));
         assert_eq!(config.shutdown_timeout.0, Duration::from_secs(30));
         assert_eq!(config.log_format, "json");
+        assert!(config.create_consumer);
+        assert!(config.update_request_path.is_empty());
         assert!(!config.version.is_empty());
     }
 

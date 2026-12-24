@@ -1,5 +1,5 @@
 use crate::domain::{WorkerState, WorkerStatus, WorkerUpdateRequest};
-use crate::grpc::status;
+use crate::grpc::{measure, status};
 use crate::services::workers;
 use crate::state::AppState;
 use contracts::task_cluster::v1::worker_service_server::WorkerService;
@@ -23,22 +23,25 @@ impl WorkerService for WorkerGrpc {
         &self,
         request: Request<ListWorkersRequest>,
     ) -> Result<Response<ListWorkersResponse>, Status> {
-        let request = request.into_inner();
-        let list = workers::list(&self.state).await.map_err(status)?;
-        let workers = list
-            .workers
-            .into_iter()
-            .filter(|worker| request.queue.is_empty() || worker.queue == request.queue)
-            .map(worker_status)
-            .collect();
-        Ok(Response::new(ListWorkersResponse {
-            workers,
-            rollout: list.rollout.map(|rollout| RolloutProgress {
-                target_version: rollout.target_version,
-                total: rollout.total,
-                updated: rollout.updated,
-            }),
-        }))
+        measure(&self.state, "ListWorkers", async {
+            let request = request.into_inner();
+            let list = workers::list(&self.state).await.map_err(status)?;
+            let workers = list
+                .workers
+                .into_iter()
+                .filter(|worker| request.queue.is_empty() || worker.queue == request.queue)
+                .map(worker_status)
+                .collect();
+            Ok(Response::new(ListWorkersResponse {
+                workers,
+                rollout: list.rollout.map(|rollout| RolloutProgress {
+                    target_version: rollout.target_version,
+                    total: rollout.total,
+                    updated: rollout.updated,
+                }),
+            }))
+        })
+        .await
     }
 
     /// Возвращает статус одного воркера.
@@ -46,10 +49,13 @@ impl WorkerService for WorkerGrpc {
         &self,
         request: Request<GetWorkerRequest>,
     ) -> Result<Response<GrpcWorkerStatus>, Status> {
-        let worker = workers::get(&self.state, &request.into_inner().worker_id)
-            .await
-            .map_err(status)?;
-        Ok(Response::new(worker_status(worker)))
+        measure(&self.state, "GetWorker", async {
+            let worker = workers::get(&self.state, &request.into_inner().worker_id)
+                .await
+                .map_err(status)?;
+            Ok(Response::new(worker_status(worker)))
+        })
+        .await
     }
 
     /// Рассылает команду обновления воркерам (одному, если задан
@@ -59,37 +65,40 @@ impl WorkerService for WorkerGrpc {
         &self,
         request: Request<UpdateWorkersRequest>,
     ) -> Result<Response<UpdateWorkersResponse>, Status> {
-        let request = request.into_inner();
-        let language = match WorkerLanguage::try_from(request.language)
-            .unwrap_or(WorkerLanguage::Unspecified)
-        {
-            WorkerLanguage::Unspecified => None,
-            WorkerLanguage::Rust => Some("rust".into()),
-            WorkerLanguage::Go => Some("go".into()),
-        };
-        let results = workers::update(
-            &self.state,
-            WorkerUpdateRequest {
-                worker_id: request.worker_id,
-                version: request.version,
-                artifact_url: request.artifact_url,
-                sha256: request.sha256,
-                queue: (!request.queue.is_empty()).then_some(request.queue),
-                language,
-            },
-        )
+        measure(&self.state, "UpdateWorkers", async {
+            let request = request.into_inner();
+            let language = match WorkerLanguage::try_from(request.language)
+                .unwrap_or(WorkerLanguage::Unspecified)
+            {
+                WorkerLanguage::Unspecified => None,
+                WorkerLanguage::Rust => Some("rust".into()),
+                WorkerLanguage::Go => Some("go".into()),
+            };
+            let results = workers::update(
+                &self.state,
+                WorkerUpdateRequest {
+                    worker_id: request.worker_id,
+                    version: request.version,
+                    artifact_url: request.artifact_url,
+                    sha256: request.sha256,
+                    queue: (!request.queue.is_empty()).then_some(request.queue),
+                    language,
+                },
+            )
+            .await
+            .map_err(status)?;
+            Ok(Response::new(UpdateWorkersResponse {
+                results: results
+                    .into_iter()
+                    .map(|result| WorkerUpdateResult {
+                        worker_id: result.worker_id,
+                        accepted: result.accepted,
+                        error: result.error,
+                    })
+                    .collect(),
+            }))
+        })
         .await
-        .map_err(status)?;
-        Ok(Response::new(UpdateWorkersResponse {
-            results: results
-                .into_iter()
-                .map(|result| WorkerUpdateResult {
-                    worker_id: result.worker_id,
-                    accepted: result.accepted,
-                    error: result.error,
-                })
-                .collect(),
-        }))
     }
 }
 

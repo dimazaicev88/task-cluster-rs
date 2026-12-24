@@ -18,6 +18,18 @@ pub struct ServerConfig {
     #[envconfig(from = "SERVER_GRPC_TLS_KEY", default = "")]
     pub grpc_tls_key: String,
 
+    #[envconfig(from = "SERVER_GRPC_MAX_DECODING_MESSAGE_SIZE", default = "4194304")]
+    pub grpc_max_decoding_message_size: usize,
+
+    #[envconfig(from = "SERVER_GRPC_MAX_ENCODING_MESSAGE_SIZE", default = "4194304")]
+    pub grpc_max_encoding_message_size: usize,
+
+    #[envconfig(from = "SERVER_GRPC_MAX_CONCURRENT_STREAMS", default = "256")]
+    pub grpc_max_concurrent_streams: u32,
+
+    #[envconfig(from = "SERVER_GRPC_STREAM_TIMEOUT", default = "1h")]
+    pub grpc_stream_timeout: EnvDuration,
+
     #[envconfig(from = "SERVER_API_TOKEN", default = "")]
     pub api_token: String,
 
@@ -39,11 +51,67 @@ pub struct ServerConfig {
     #[envconfig(from = "NATS_JOBS_MAX_BYTES", default = "-1")]
     pub nats_jobs_max_bytes: i64,
 
+    #[envconfig(from = "NATS_QUEUES", default = "")]
+    pub nats_queues: String,
+
     #[envconfig(from = "SHUTDOWN_TIMEOUT", default = "30s")]
     pub shutdown_timeout: EnvDuration,
 
     #[envconfig(from = "LOG_FORMAT", default = "json")]
     pub log_format: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueueCapacity {
+    pub queue: String,
+    pub capacity: usize,
+}
+
+impl QueueCapacity {
+    pub fn consumer_name(&self) -> String {
+        format!("WORKERS_{}", self.queue.to_uppercase())
+    }
+
+    pub fn consumer_limit(&self) -> Result<i64, String> {
+        let capacity =
+            i64::try_from(self.capacity).map_err(|_| "queue capacity is too large".to_string())?;
+        capacity
+            .checked_mul(3)
+            .map(|value| value / 2 + value % 2)
+            .ok_or_else(|| "queue capacity is too large".to_string())
+    }
+}
+
+pub fn parse_queue_capacities(value: &str) -> Result<Vec<QueueCapacity>, String> {
+    value
+        .split(',')
+        .filter(|entry| !entry.trim().is_empty())
+        .map(|entry| {
+            let (queue, capacity) = entry.trim().split_once(':').ok_or_else(|| {
+                format!("invalid NATS_QUEUES entry: {entry}; expected queue:capacity")
+            })?;
+            let queue = queue.trim();
+            if queue.is_empty()
+                || !queue
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            {
+                return Err(format!("invalid queue in NATS_QUEUES: {queue}"));
+            }
+            let capacity = capacity
+                .trim()
+                .parse::<usize>()
+                .ok()
+                .filter(|capacity| *capacity > 0)
+                .ok_or_else(|| format!("capacity for queue {queue} must be >= 1"))?;
+            let queue = QueueCapacity {
+                queue: queue.into(),
+                capacity,
+            };
+            queue.consumer_limit()?;
+            Ok(queue)
+        })
+        .collect()
 }
 
 impl ServerConfig {
@@ -62,11 +130,21 @@ impl ServerConfig {
         if self.database_url.trim().is_empty() {
             return Err("DATABASE_URL must not be empty".into());
         }
+        if self.grpc_tls_cert.is_empty() != self.grpc_tls_key.is_empty() {
+            return Err("SERVER_GRPC_TLS_CERT and SERVER_GRPC_TLS_KEY must be set together".into());
+        }
+        if self.grpc_max_decoding_message_size == 0 || self.grpc_max_encoding_message_size == 0 {
+            return Err("gRPC message size limits must be greater than zero".into());
+        }
+        if self.grpc_max_concurrent_streams == 0 {
+            return Err("SERVER_GRPC_MAX_CONCURRENT_STREAMS must be greater than zero".into());
+        }
+        if self.grpc_stream_timeout.0.is_zero() {
+            return Err("SERVER_GRPC_STREAM_TIMEOUT must be greater than zero".into());
+        }
         Ok(())
     }
 
-    /// Проверяет параметры провижининга NATS. Консьюмеры очередей
-    /// создают сами воркеры по своему `config.toml`.
     pub fn validate_for_provision(&self) -> Result<(), String> {
         if self.nats_replicas == 0 {
             return Err("NATS_REPLICAS must be >= 1".into());
@@ -74,6 +152,7 @@ impl ServerConfig {
         if self.nats_jobs_max_bytes == 0 || self.nats_jobs_max_bytes < -1 {
             return Err("NATS_JOBS_MAX_BYTES must be -1 or greater than 0".into());
         }
+        parse_queue_capacities(&self.nats_queues)?;
         Ok(())
     }
 }
@@ -88,6 +167,10 @@ mod tests {
             grpc_addr: "0.0.0.0:50051".into(),
             grpc_tls_cert: String::new(),
             grpc_tls_key: String::new(),
+            grpc_max_decoding_message_size: 4 * 1024 * 1024,
+            grpc_max_encoding_message_size: 4 * 1024 * 1024,
+            grpc_max_concurrent_streams: 256,
+            grpc_stream_timeout: EnvDuration(std::time::Duration::from_secs(3600)),
             api_token: String::new(),
             centrifugo_url: String::new(),
             centrifugo_api_token: String::new(),
@@ -95,6 +178,7 @@ mod tests {
             database_url: "postgres://localhost/test".into(),
             nats_replicas: 1,
             nats_jobs_max_bytes: -1,
+            nats_queues: String::new(),
             shutdown_timeout: EnvDuration(std::time::Duration::from_secs(30)),
             log_format: "json".into(),
         }

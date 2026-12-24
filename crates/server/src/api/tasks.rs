@@ -15,8 +15,10 @@ use serde_json::Value;
 pub struct CreateTaskRequest {
     /// Очередь, в которую ставится задача.
     pub queue: String,
+
     /// Тип задачи — определяет обработчик на стороне воркера.
     pub kind: String,
+
     /// Входные данные задачи.
     pub payload: Value,
 }
@@ -27,8 +29,10 @@ pub struct ListTasksQuery {
     pub queue: Option<String>,
     pub status: Option<String>,
     pub kind: Option<String>,
+
     /// Курсор для постраничной выборки.
     pub cursor: Option<String>,
+
     /// Максимальное число задач в ответе (по умолчанию 50).
     pub limit: Option<u32>,
 }

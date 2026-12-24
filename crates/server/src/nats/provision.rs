@@ -21,11 +21,34 @@ pub async fn connect_and_provision(config: &ServerConfig) -> Result<Context, Any
     let client = common::nats::connect(&config.nats_url).await?;
     let js = jetstream::new(client);
 
-    js.get_or_create_stream(jobs_stream_config(
-        config.nats_replicas,
-        config.nats_jobs_max_bytes,
-    ))
-    .await?;
+    let jobs = js
+        .get_or_create_stream(jobs_stream_config(
+            config.nats_replicas,
+            config.nats_jobs_max_bytes,
+        ))
+        .await?;
+
+    for queue in crate::config::parse_queue_capacities(&config.nats_queues)? {
+        let limit = queue.consumer_limit()?;
+        let consumer_name = queue.consumer_name();
+        let existing: Result<PullConsumer, _> = jobs.get_consumer(&consumer_name).await;
+        if existing.is_ok_and(|consumer| consumer.cached_info().config.max_waiting != limit) {
+            jobs.delete_consumer(&consumer_name).await?;
+        }
+        let _: PullConsumer = jobs
+            .create_consumer(pull::Config {
+                durable_name: Some(consumer_name.clone()),
+                filter_subject: format!("jobs.submit.{}", queue.queue),
+                ack_policy: AckPolicy::Explicit,
+                ack_wait: Duration::from_secs(60),
+                max_deliver: 5,
+                max_ack_pending: limit,
+                max_waiting: limit,
+                ..Default::default()
+            })
+            .await?;
+        tracing::info!(queue = %queue.queue, consumer = %consumer_name, capacity = queue.capacity, max_ack_pending = limit, max_waiting = limit, "queue consumer provisioned");
+    }
 
     js.get_or_create_stream(limits_stream_config(
         "TASK_EVENTS",

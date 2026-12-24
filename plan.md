@@ -1095,6 +1095,10 @@ SERVER_HTTP_ADDR=0.0.0.0:8080
 SERVER_GRPC_ADDR=0.0.0.0:50051
 SERVER_GRPC_TLS_CERT=
 SERVER_GRPC_TLS_KEY=
+SERVER_GRPC_MAX_DECODING_MESSAGE_SIZE=4194304
+SERVER_GRPC_MAX_ENCODING_MESSAGE_SIZE=4194304
+SERVER_GRPC_MAX_CONCURRENT_STREAMS=256
+SERVER_GRPC_STREAM_TIMEOUT=1h
 SERVER_API_TOKEN=change-me
 CENTRIFUGO_URL=ws://centrifugo:8000/connection/websocket
 CENTRIFUGO_API_TOKEN=
@@ -1102,6 +1106,7 @@ NATS_URL=nats://nats-1:4222,nats://nats-2:4222,nats://nats-3:4222
 DATABASE_URL=postgres://...
 NATS_REPLICAS=3
 NATS_JOBS_MAX_BYTES=-1
+NATS_QUEUES=default:2000
 SHUTDOWN_TIMEOUT=30s
 LOG_FORMAT=json
 ```
@@ -1124,9 +1129,11 @@ concurrency = 1
 # heartbeat_interval = "5s"
 # shutdown_timeout = "30s"
 # log_format = "json"
+# create_consumer = true        # false в production после server provision
+# update_request_path = ""     # путь для systemd self-update в LXC
 ```
 
-`SERVER_GRPC_ADDR` и `SERVER_API_TOKEN` нужны при использовании `TaskClient`/`TaskInspector`; consumer-only воркеру достаточно NATS-конфигурации. Durable-консьюмер очереди воркер создаёт сам при подключении; `max_ack_pending` и `max_waiting` рассчитываются от его `concurrency` (≈1.5×).
+`SERVER_GRPC_ADDR` и `SERVER_API_TOKEN` нужны при использовании `TaskClient`/`TaskInspector`; consumer-only воркеру достаточно NATS-конфигурации. В локальном профиле durable-консьюмер очереди воркер создаёт сам при подключении; в production `create_consumer=false`, а `server provision` создаёт consumer по `NATS_QUEUES=queue:total_capacity`. `max_ack_pending` и `max_waiting` рассчитываются от суммарной ёмкости (≈1.5×).
 
 Валидация при старте:
 

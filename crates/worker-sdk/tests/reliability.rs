@@ -23,7 +23,6 @@ impl<T> AbortOnDrop<T> {
     fn new(handle: JoinHandle<T>) -> Self {
         Self(Some(handle))
     }
-
     fn restart(&mut self, handle: JoinHandle<T>) {
         self.0.take();
         self.0 = Some(handle);
@@ -57,6 +56,10 @@ async fn stage7_reliability() {
         grpc_addr: grpc_addr.into(),
         grpc_tls_cert: String::new(),
         grpc_tls_key: String::new(),
+        grpc_max_decoding_message_size: 4 * 1024 * 1024,
+        grpc_max_encoding_message_size: 4 * 1024 * 1024,
+        grpc_max_concurrent_streams: 256,
+        grpc_stream_timeout: "1h".parse().unwrap(),
         api_token: String::new(),
         centrifugo_url: String::new(),
         centrifugo_api_token: String::new(),
@@ -64,6 +67,7 @@ async fn stage7_reliability() {
         database_url: database_url.clone(),
         nats_replicas: 1,
         nats_jobs_max_bytes: -1,
+        nats_queues: String::new(),
         shutdown_timeout: "5s".parse().unwrap(),
         log_format: "json".into(),
     };

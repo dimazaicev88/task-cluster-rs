@@ -1,0 +1,14 @@
+[Unit]
+Description=Atomic update and rollback for Task Cluster worker %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/taskcluster-worker/update.env
+Environment=WORKER_INSTANCE=%i
+Environment=WORKER_UNIT=taskcluster-worker@%i.service
+Environment=WORKER_UPDATE_REQUEST=/var/lib/taskcluster-worker/%i/update.json
+Environment=WORKER_BINARY=/opt/taskcluster/instances/%i/worker
+Environment=WORKER_VERSION_FILE=/etc/taskcluster-worker/%i/version.env
+ExecStart=/opt/taskcluster/bin/taskcluster-worker-update

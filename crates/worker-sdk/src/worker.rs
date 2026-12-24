@@ -107,6 +107,7 @@ impl Worker {
                 self.config.stream.clone(),
                 self.config.ack_wait.0,
                 queue,
+                self.config.create_consumer,
                 semaphore,
                 jetstream.clone(),
                 environment.clone(),
@@ -176,6 +177,7 @@ async fn run_queue(
     stream_name: String,
     ack_wait: std::time::Duration,
     queue: QueueConfig,
+    create_consumer: bool,
     semaphore: Arc<Semaphore>,
     jetstream: Context,
     environment: ExecutionEnvironment,
@@ -193,21 +195,25 @@ async fn run_queue(
         }
         let session: Result<_, AnyError> = async {
             let stream = jetstream.get_stream(&stream_name).await?;
-            let consumer: PullConsumer = stream
-                .get_or_create_consumer(
-                    consumer_name.as_str(),
-                    pull::Config {
-                        durable_name: Some(consumer_name.clone()),
-                        filter_subject: format!("jobs.submit.{}", queue.queue),
-                        ack_policy: AckPolicy::Explicit,
-                        ack_wait,
-                        max_deliver: i64::from(MAX_DELIVER),
-                        max_ack_pending: consumer_limit,
-                        max_waiting: consumer_limit,
-                        ..Default::default()
-                    },
-                )
-                .await?;
+            let consumer: PullConsumer = if create_consumer {
+                stream
+                    .get_or_create_consumer(
+                        consumer_name.as_str(),
+                        pull::Config {
+                            durable_name: Some(consumer_name.clone()),
+                            filter_subject: format!("jobs.submit.{}", queue.queue),
+                            ack_policy: AckPolicy::Explicit,
+                            ack_wait,
+                            max_deliver: i64::from(MAX_DELIVER),
+                            max_ack_pending: consumer_limit,
+                            max_waiting: consumer_limit,
+                            ..Default::default()
+                        },
+                    )
+                    .await?
+            } else {
+                stream.get_consumer(consumer_name.as_str()).await?
+            };
             Ok(consumer
                 .stream()
                 .max_messages_per_batch(1)
@@ -368,16 +374,53 @@ async fn run_updates(
             }
         };
         if should_apply_update(&update, &config) {
-            tracing::info!(target_version = %update.version, "worker update accepted; starting graceful shutdown");
-            shutdown.cancel();
+            if config.update_request_path.is_empty() {
+                tracing::info!(target_version = %update.version, "worker update accepted; starting graceful shutdown");
+                shutdown.cancel();
+                break;
+            }
+            match write_update_request(&config.update_request_path, &update) {
+                Ok(()) => {
+                    tracing::info!(target_version = %update.version, path = %config.update_request_path, "worker update request written; waiting for update service");
+                    break;
+                }
+                Err(error) => {
+                    tracing::error!(target_version = %update.version, error = %error, "failed to write worker update request");
+                }
+            }
         }
     }
+}
+
+fn write_update_request(path: &str, update: &WorkerUpdate) -> Result<(), AnyError> {
+    use std::io::Write;
+
+    let path = std::path::Path::new(path);
+    let parent = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("update request path has no parent"))?;
+    std::fs::create_dir_all(parent)?;
+    let temporary = path.with_extension(format!("tmp-{}", std::process::id()));
+    let payload = serde_json::to_vec(update)?;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)?;
+    file.write_all(&payload)?;
+    file.sync_all()?;
+    std::fs::rename(&temporary, path)?;
+    std::fs::File::open(parent)?.sync_all()?;
+    Ok(())
 }
 
 fn should_apply_update(update: &WorkerUpdate, config: &WorkerConfig) -> bool {
     update.schema_version == SCHEMA_VERSION
         && !update.version.trim().is_empty()
         && update.version != config.version
+        && (update.artifact_url.starts_with("https://")
+            || update.artifact_url.starts_with("http://"))
+        && update.sha256.len() == 64
+        && update.sha256.chars().all(|c| c.is_ascii_hexdigit())
         && update
             .language
             .is_none_or(|language| language == WorkerLanguage::Rust)
@@ -430,7 +473,7 @@ mod tests {
             schema_version: SCHEMA_VERSION,
             version: "2.0.0".into(),
             artifact_url: "https://example.test/worker".into(),
-            sha256: "abc".into(),
+            sha256: "a".repeat(64),
             queue: Some("default".into()),
             language: Some(WorkerLanguage::Rust),
         };
@@ -447,5 +490,29 @@ mod tests {
         let mut other_queue = update;
         other_queue.queue = Some("other".into());
         assert!(!should_apply_update(&other_queue, &config));
+    }
+
+    #[test]
+    fn update_request_is_written_atomically() {
+        let directory =
+            std::env::temp_dir().join(format!("worker-update-request-{}", uuid::Uuid::now_v7()));
+        let path = directory.join("update.json");
+        let update = WorkerUpdate {
+            schema_version: SCHEMA_VERSION,
+            version: "2.0.0".into(),
+            artifact_url: "https://example.test/worker".into(),
+            sha256: "a".repeat(64),
+            queue: None,
+            language: None,
+        };
+        write_update_request(path.to_str().unwrap(), &update).unwrap();
+        let stored: WorkerUpdate = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(stored, update);
+        assert!(
+            !directory
+                .join(format!("update.tmp-{}", std::process::id()))
+                .exists()
+        );
+        std::fs::remove_dir_all(directory).unwrap();
     }
 }

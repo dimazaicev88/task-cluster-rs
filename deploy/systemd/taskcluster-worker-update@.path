@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch update requests for Task Cluster worker %i
+
+[Path]
+PathExists=/var/lib/taskcluster-worker/%i/update.json
+Unit=taskcluster-worker-update@%i.service
+
+[Install]
+WantedBy=multi-user.target

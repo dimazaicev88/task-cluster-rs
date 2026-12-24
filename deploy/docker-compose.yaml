@@ -41,6 +41,7 @@ services:
       NATS_URL: nats://nats:4222
       NATS_REPLICAS: "1"
       NATS_JOBS_MAX_BYTES: "1073741824"
+      NATS_QUEUES: "default:2000"
       LOG_FORMAT: json
     depends_on:
       nats:

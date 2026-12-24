@@ -139,17 +139,17 @@ gofmt -l go/
 
 ## Этап 8. Эксплуатация
 
-- [ ] Systemd unit для LXC (`deploy/systemd/`): `Restart=always`, backoff, `TimeoutStopSec` с запасом относительно `WORKER_SHUTDOWN_TIMEOUT`
-- [ ] Эксплуатационный профиль одной очереди на процесс и шаблоны реплик на общую очередь; централизованное именование `type-group`/`type-env-group` и hostname-очередей
-- [ ] Примеры переменных окружения
-- [ ] NATS TLS и permissions (раздел 15 plan.md): роли сервера, воркера, provision с отдельными учётными данными
-- [ ] gRPC TLS, auth metadata, keepalive и ограничения сообщений/streams; метрики requests, latency, active streams и events
-- [ ] Механизм самообновления воркера в LXC: скачивание артефакта по `artifact_url`, проверка `sha256`, атомарная замена бинарника, перезапуск через systemd, подтверждение запуска heartbeat и откат при неуспешной проверке
-- [ ] Runbook: добавление очереди, воркера, нового `kind`; rolling update флота через API обновления
-- [ ] Нагрузочные тесты на staging: 2000 LXC-воркеров, 2000 NATS-подключений, ~400 heartbeat/с, массовый reconnect с jitter, большой backlog, контроль `max_ack_pending`/`max_waiting`, heartbeat при занятых blocking-пулах
-- [ ] gRPC benchmark: throughput и p95/p99 enqueue/get относительно REST baseline, переиспользование каналов, массовые `Watch`-streams и reconnect без роста памяти
-- [ ] Dashboard по метрикам
-- [ ] Документация: пример создания нового воркера на Rust и на Go
+- [x] Systemd unit для LXC (`deploy/systemd/`): `Restart=always`, backoff, `TimeoutStopSec` с запасом относительно `WORKER_SHUTDOWN_TIMEOUT`
+- [x] Эксплуатационный профиль одной очереди на процесс и шаблоны реплик на общую очередь; централизованное именование `type-group`/`type-env-group` и hostname-очередей
+- [x] Примеры переменных окружения
+- [x] NATS TLS и permissions (раздел 15 plan.md): роли сервера, воркера, provision с отдельными учётными данными
+- [x] gRPC TLS, auth metadata, keepalive и ограничения сообщений/streams; метрики requests, latency, active streams и events
+- [x] Механизм самообновления воркера в LXC: скачивание артефакта по `artifact_url`, проверка `sha256`, атомарная замена бинарника, перезапуск через systemd, подтверждение запуска heartbeat и откат при неуспешной проверке
+- [x] Runbook: добавление очереди, воркера, нового `kind`; rolling update флота через API обновления
+- [ ] Нагрузочные тесты на staging: 2000 LXC-воркеров, 2000 NATS-подключений, ~400 heartbeat/с, массовый reconnect с jitter, большой backlog, контроль `max_ack_pending`/`max_waiting`, heartbeat при занятых blocking-пулах (сценарий `tests/load/staging.py` готов, требуется staging)
+- [x] gRPC benchmark: throughput и p95/p99 enqueue/get относительно REST baseline, переиспользование каналов, массовые `Watch`-streams и reconnect без роста памяти
+- [x] Dashboard по метрикам
+- [x] Документация: пример создания нового воркера на Rust и на Go
 
 ## Этап 9. Совместимость со сценариями console-server и tqs
 
@@ -189,4 +189,4 @@ gofmt -l go/
 - [ ] TQS-адаптер поддерживает async/sync команды, upload, list/search, delete и worker API; групповые задачи, rollout и scheduler проходят тесты 19–36
 - [ ] API обновляет всех воркеров и одного воркера на указанную версию; прогресс rollout виден через `GET /v1/workers`
 - [ ] Staging-тест подтверждает работу с 2000 LXC-воркерами
-- [ ] Документация содержит пример создания нового воркера на Rust и Go
+- [x] Документация содержит пример создания нового воркера на Rust и Go

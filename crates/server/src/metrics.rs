@@ -1,4 +1,37 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tonic::Code;
+
+const GRPC_DURATION_BUCKETS: [f64; 12] = [
+    0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0,
+];
+
+#[derive(Default)]
+struct GrpcMethodMetrics {
+    requests: HashMap<String, u64>,
+    duration_buckets: Vec<u64>,
+    duration_count: u64,
+    duration_sum: f64,
+}
+
+#[derive(Default)]
+struct GrpcMetrics {
+    methods: HashMap<String, GrpcMethodMetrics>,
+}
+
+pub struct GrpcStreamGuard {
+    metrics: Arc<Metrics>,
+}
+
+impl Drop for GrpcStreamGuard {
+    fn drop(&mut self) {
+        self.metrics
+            .grpc_active_streams
+            .fetch_sub(1, Ordering::Relaxed);
+    }
+}
 
 /// Идентификатор счётчика метрик сервера.
 #[derive(Clone, Copy)]
@@ -33,6 +66,9 @@ pub struct Metrics {
     jetstream_redeliveries_total: AtomicU64,
     outbox_publish_errors_total: AtomicU64,
     dlq_events_total: AtomicU64,
+    grpc: Mutex<GrpcMetrics>,
+    grpc_active_streams: AtomicI64,
+    grpc_stream_events_total: AtomicU64,
 }
 
 impl Default for Metrics {
@@ -58,6 +94,9 @@ impl Metrics {
             jetstream_redeliveries_total: AtomicU64::new(0),
             outbox_publish_errors_total: AtomicU64::new(0),
             dlq_events_total: AtomicU64::new(0),
+            grpc: Mutex::new(GrpcMetrics::default()),
+            grpc_active_streams: AtomicI64::new(0),
+            grpc_stream_events_total: AtomicU64::new(0),
         }
     }
 
@@ -85,6 +124,38 @@ impl Metrics {
     pub fn add_duration(&self, seconds: u64) {
         self.task_duration_seconds
             .fetch_add(seconds, Ordering::Relaxed);
+    }
+
+    pub fn record_grpc_request(&self, method: &str, duration: Duration, code: Code) {
+        let mut grpc = self.grpc.lock().unwrap_or_else(|error| error.into_inner());
+        let method = grpc
+            .methods
+            .entry(method.to_string())
+            .or_insert_with(|| GrpcMethodMetrics {
+                duration_buckets: vec![0; GRPC_DURATION_BUCKETS.len()],
+                ..Default::default()
+            });
+        *method.requests.entry(format!("{code:?}")).or_default() += 1;
+        method.duration_count += 1;
+        let seconds = duration.as_secs_f64();
+        method.duration_sum += seconds;
+        for (index, upper_bound) in GRPC_DURATION_BUCKETS.iter().enumerate() {
+            if seconds <= *upper_bound {
+                method.duration_buckets[index] += 1;
+            }
+        }
+    }
+
+    pub fn open_grpc_stream(self: &Arc<Self>) -> GrpcStreamGuard {
+        self.grpc_active_streams.fetch_add(1, Ordering::Relaxed);
+        GrpcStreamGuard {
+            metrics: self.clone(),
+        }
+    }
+
+    pub fn record_grpc_stream_event(&self) {
+        self.grpc_stream_events_total
+            .fetch_add(1, Ordering::Relaxed);
     }
 
     /// Рендерит все счётчики и переданные gauge-значения
@@ -161,6 +232,89 @@ impl Metrics {
         ] {
             output.push_str(&format!("# TYPE {name} gauge\n{name} {value}\n"));
         }
+
+        output.push_str("# TYPE grpc_requests_total counter\n");
+        output.push_str("# TYPE grpc_request_duration_seconds histogram\n");
+        let grpc = self.grpc.lock().unwrap_or_else(|error| error.into_inner());
+        let mut methods = grpc.methods.iter().collect::<Vec<_>>();
+        methods.sort_by_key(|(method, _)| *method);
+        for (method_name, method) in methods {
+            let mut requests = method.requests.iter().collect::<Vec<_>>();
+            requests.sort_by_key(|(code, _)| *code);
+            for (code, value) in requests {
+                output.push_str(&format!(
+                    "grpc_requests_total{{method=\"{method_name}\",code=\"{code}\"}} {value}\n"
+                ));
+            }
+            for (index, upper_bound) in GRPC_DURATION_BUCKETS.iter().enumerate() {
+                output.push_str(&format!(
+                    "grpc_request_duration_seconds_bucket{{method=\"{method_name}\",le=\"{upper_bound}\"}} {}\n",
+                    method.duration_buckets[index]
+                ));
+            }
+            output.push_str(&format!(
+                "grpc_request_duration_seconds_bucket{{method=\"{method_name}\",le=\"+Inf\"}} {}\n",
+                method.duration_count
+            ));
+            output.push_str(&format!(
+                "grpc_request_duration_seconds_sum{{method=\"{method_name}\"}} {}\n",
+                method.duration_sum
+            ));
+            output.push_str(&format!(
+                "grpc_request_duration_seconds_count{{method=\"{method_name}\"}} {}\n",
+                method.duration_count
+            ));
+        }
+        drop(grpc);
+        output.push_str(&format!(
+            "# TYPE grpc_active_streams gauge\ngrpc_active_streams {}\n",
+            self.grpc_active_streams.load(Ordering::Relaxed)
+        ));
+        output.push_str(&format!(
+            "# TYPE grpc_stream_events_total counter\ngrpc_stream_events_total {}\n",
+            self.grpc_stream_events_total.load(Ordering::Relaxed)
+        ));
+        if let Some(rss) = resident_memory_bytes() {
+            output.push_str(&format!(
+                "# TYPE process_resident_memory_bytes gauge\nprocess_resident_memory_bytes {rss}\n"
+            ));
+        }
         output
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn resident_memory_bytes() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    status.lines().find_map(|line| {
+        let value = line.strip_prefix("VmRSS:")?.trim().strip_suffix("kB")?;
+        value.trim().parse::<u64>().ok()?.checked_mul(1024)
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn resident_memory_bytes() -> Option<u64> {
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exports_grpc_latency_and_stream_metrics() {
+        let metrics = Arc::new(Metrics::new());
+        metrics.record_grpc_request("Enqueue", Duration::from_millis(20), Code::Ok);
+        metrics.record_grpc_request("Enqueue", Duration::from_secs(2), Code::Unavailable);
+        {
+            let _stream = metrics.open_grpc_stream();
+            metrics.record_grpc_stream_event();
+            let output = metrics.render(0, 0, 0, 0);
+            assert!(output.contains("grpc_requests_total{method=\"Enqueue\",code=\"Ok\"} 1"));
+            assert!(output.contains("grpc_active_streams 1"));
+            assert!(output.contains("grpc_stream_events_total 1"));
+            assert!(output.contains("grpc_request_duration_seconds_count{method=\"Enqueue\"} 2"));
+        }
+        assert!(metrics.render(0, 0, 0, 0).contains("grpc_active_streams 0"));
     }
 }

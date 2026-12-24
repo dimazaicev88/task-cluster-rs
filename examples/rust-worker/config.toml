@@ -23,6 +23,12 @@ concurrency = 1
 # shutdown_timeout = "30s"
 # log_format = "json"
 # version = "0.1.0" # по умолчанию WORKER_VERSION или версия сборки
+# create_consumer = true # в production false после `server provision`
+# update_request_path = "/var/lib/taskcluster-worker/default/update.json"
+
+# ENV NATS_URL, WORKER_ID, WORKER_QUEUE, WORKER_CONCURRENCY, WORKER_VERSION,
+# WORKER_SHUTDOWN_TIMEOUT, WORKER_CREATE_CONSUMER и WORKER_UPDATE_REQUEST_PATH
+# переопределяют соответствующие настройки файла.
 
 # Для нескольких очередей задайте [[queues]] вместо queue/concurrency:
 # [[queues]]
