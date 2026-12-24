@@ -13,29 +13,44 @@ use worker_sdk::{
     TaskState, TaskStatus, TaskSubmission, WaitOptions, Worker, WorkerConfig,
 };
 
-struct AbortOnDrop<T>(JoinHandle<T>);
+/// Отменяет сервер при завершении integration-теста.
+struct AbortOnDrop<T>(
+    /// Handle фонового сервера.
+    JoinHandle<T>,
+);
 
 impl<T> Drop for AbortOnDrop<T> {
+    /// Отменяет фоновый сервер.
     fn drop(&mut self) {
         self.0.abort();
     }
 }
 
+/// Счётчики конкурентности и отмены, наблюдаемые integration-тестом.
 #[derive(Default)]
 struct ExecutionState {
+    /// Текущее число задач очереди A.
     active_a: AtomicUsize,
+    /// Текущее число задач очереди B.
     active_b: AtomicUsize,
+    /// Максимум одновременных задач очереди A.
     max_a: AtomicUsize,
+    /// Максимум одновременных задач очереди B.
     max_b: AtomicUsize,
+    /// Показывает, что обработчик получил cooperative cancel.
     cancel_observed: AtomicBool,
 }
 
+/// Удерживает регистрацию активной задачи до выхода обработчика.
 struct ActiveGuard {
+    /// Счётчики, которые нужно обновить при завершении.
     state: Arc<ExecutionState>,
+    /// Выбирает счётчик очереди A или B.
     queue_a: bool,
 }
 
 impl Drop for ActiveGuard {
+    /// Уменьшает счётчик активных задач соответствующей очереди.
     fn drop(&mut self) {
         let active = if self.queue_a {
             &self.state.active_a

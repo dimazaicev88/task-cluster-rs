@@ -8,24 +8,37 @@ const GRPC_DURATION_BUCKETS: [f64; 12] = [
     0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0,
 ];
 
+/// Метрики одного gRPC-метода.
 #[derive(Default)]
 struct GrpcMethodMetrics {
+    /// Число запросов, сгруппированное по коду результата.
     requests: HashMap<String, u64>,
+
+    /// Накопительные значения buckets гистограммы длительности.
     duration_buckets: Vec<u64>,
+
+    /// Общее число измерений длительности.
     duration_count: u64,
+
+    /// Суммарная длительность запросов в секундах.
     duration_sum: f64,
 }
 
+/// Метрики всех gRPC-методов.
 #[derive(Default)]
 struct GrpcMetrics {
+    /// Метрики, индексированные именем RPC.
     methods: HashMap<String, GrpcMethodMetrics>,
 }
 
+/// Уменьшает gauge активных streams при завершении или отмене stream.
 pub struct GrpcStreamGuard {
+    /// Реестр, в котором хранится соответствующий gauge.
     metrics: Arc<Metrics>,
 }
 
 impl Drop for GrpcStreamGuard {
+    /// Снимает регистрацию активного stream.
     fn drop(&mut self) {
         self.metrics
             .grpc_active_streams
@@ -53,25 +66,57 @@ pub enum Metric {
 
 /// Набор атомарных счётчиков метрик, экспортируемых в формате Prometheus.
 pub struct Metrics {
+    /// Число принятых API задач.
     tasks_received_total: AtomicU64,
+
+    /// Число задач, опубликованных из outbox.
     tasks_published_total: AtomicU64,
+
+    /// Число успешно завершённых задач.
     tasks_succeeded_total: AtomicU64,
+
+    /// Число задач, завершённых ошибкой.
     tasks_failed_total: AtomicU64,
+
+    /// Число повторных попыток задач.
     tasks_retried_total: AtomicU64,
+
+    /// Суммарная длительность выполнения задач в секундах.
     task_duration_seconds: AtomicU64,
+
+    /// Число принятых heartbeat.
     worker_heartbeat_total: AtomicU64,
+
+    /// Число отправленных сигналов отмены.
     cancel_signals_sent_total: AtomicU64,
+
+    /// Число подтверждённых воркерами сигналов отмены.
     cancel_signals_received_total: AtomicU64,
+
+    /// Число подключений NATS после запуска или разрыва.
     nats_reconnects_total: AtomicU64,
+
+    /// Число повторно доставленных событий JetStream.
     jetstream_redeliveries_total: AtomicU64,
+
+    /// Число ошибок публикации outbox.
     outbox_publish_errors_total: AtomicU64,
+
+    /// Число событий, связанных с DLQ и requeue.
     dlq_events_total: AtomicU64,
+
+    /// Счётчики и гистограммы gRPC-методов.
     grpc: Mutex<GrpcMetrics>,
+
+    /// Текущее число активных `Watch`-streams.
     grpc_active_streams: AtomicI64,
+
+    /// Число сообщений, отправленных в `Watch`-streams.
     grpc_stream_events_total: AtomicU64,
 }
 
 impl Default for Metrics {
+    /// Создаёт пустой реестр метрик.
     fn default() -> Self {
         Self::new()
     }
@@ -126,6 +171,7 @@ impl Metrics {
             .fetch_add(seconds, Ordering::Relaxed);
     }
 
+    /// Регистрирует результат и длительность вызова указанного gRPC-метода.
     pub fn record_grpc_request(&self, method: &str, duration: Duration, code: Code) {
         let mut grpc = self.grpc.lock().unwrap_or_else(|error| error.into_inner());
         let method = grpc
@@ -146,6 +192,7 @@ impl Metrics {
         }
     }
 
+    /// Увеличивает число активных streams и возвращает guard для его снятия.
     pub fn open_grpc_stream(self: &Arc<Self>) -> GrpcStreamGuard {
         self.grpc_active_streams.fetch_add(1, Ordering::Relaxed);
         GrpcStreamGuard {
@@ -153,6 +200,7 @@ impl Metrics {
         }
     }
 
+    /// Учитывает одно сообщение, успешно переданное в `Watch`-stream.
     pub fn record_grpc_stream_event(&self) {
         self.grpc_stream_events_total
             .fetch_add(1, Ordering::Relaxed);

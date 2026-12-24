@@ -3,11 +3,15 @@ use std::time::Duration;
 
 /// Длительность в формате `500ms`, `60s`, `5m`, `1h` или секундах (`60`).
 #[derive(Debug, Clone, Copy)]
-pub struct EnvDuration(pub Duration);
+pub struct EnvDuration(
+    /// Значение длительности стандартной библиотеки.
+    pub Duration,
+);
 
 impl FromStr for EnvDuration {
     type Err = String;
 
+    /// Разбирает длительность с суффиксом `ms`, `s`, `m`, `h` или без него.
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         let invalid = || format!("invalid duration: {value}");
         if let Some(milliseconds) = value.strip_suffix("ms") {

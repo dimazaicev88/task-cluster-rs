@@ -3,23 +3,34 @@ use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+/// Сведения о выполнении, которому отправлен cooperative cancel.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CancelledExecution {
+    /// Уникальный идентификатор локального execution.
     pub execution_id: Uuid,
+
+    /// Номер попытки задачи для audit-события.
     pub attempt: u32,
 }
 
+/// Активная попытка задачи в локальном реестре.
 struct ActiveExecution {
+    /// Токен, который получает сигнал отмены.
     token: CancellationToken,
+
+    /// Номер попытки выполнения.
     attempt: u32,
 }
 
+/// Потокобезопасный реестр локальных выполнений для best-effort отмены.
 #[derive(Clone, Default)]
 pub(crate) struct CancellationRegistry {
+    /// Активные executions, сгруппированные по `task_id` и `execution_id`.
     executions: Arc<Mutex<HashMap<String, HashMap<Uuid, ActiveExecution>>>>,
 }
 
 impl CancellationRegistry {
+    /// Регистрирует новую попытку и возвращает её ID и токен отмены.
     pub fn register(&self, task_id: &str, attempt: u32) -> (Uuid, CancellationToken) {
         let execution_id = Uuid::now_v7();
         let token = CancellationToken::new();
@@ -38,6 +49,7 @@ impl CancellationRegistry {
         (execution_id, token)
     }
 
+    /// Удаляет завершённое execution без затрагивания других попыток задачи.
     pub fn remove(&self, task_id: &str, execution_id: Uuid) {
         let mut executions = self
             .executions
@@ -51,6 +63,7 @@ impl CancellationRegistry {
         }
     }
 
+    /// Отменяет все локальные executions задачи и возвращает их метаданные.
     pub fn cancel(&self, task_id: &str) -> Vec<CancelledExecution> {
         let executions = self
             .executions
@@ -71,6 +84,7 @@ impl CancellationRegistry {
             .collect()
     }
 
+    /// Инициирует cooperative cancellation всех активных задач при shutdown.
     pub fn cancel_all(&self) {
         let executions = self
             .executions

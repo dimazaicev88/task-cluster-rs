@@ -4,19 +4,24 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
 
+/// Настройки одной очереди воркера.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct QueueConfig {
+    /// Имя очереди — один NATS subject token.
     pub queue: String,
 
+    /// Максимальное число одновременно выполняемых задач очереди.
     #[serde(default = "default_concurrency")]
     pub concurrency: usize,
 
+    /// Явное имя durable consumer; пустое значение формируется из очереди.
     #[serde(default)]
     pub consumer: String,
 }
 
 impl QueueConfig {
+    /// Создаёт настройки очереди с consumer по умолчанию.
     pub fn new(queue: impl Into<String>, concurrency: usize) -> Self {
         Self {
             queue: queue.into(),
@@ -25,6 +30,7 @@ impl QueueConfig {
         }
     }
 
+    /// Возвращает явный consumer или формирует `WORKERS_<QUEUE>`.
     pub fn consumer_name(&self) -> String {
         if self.consumer.is_empty() {
             format!("WORKERS_{}", self.queue.to_uppercase())
@@ -33,6 +39,7 @@ impl QueueConfig {
         }
     }
 
+    /// Вычисляет consumer limits как `ceil(1.5 * concurrency)` с проверкой переполнения.
     pub fn consumer_limit(&self) -> Result<i64, String> {
         let concurrency =
             i64::try_from(self.concurrency).map_err(|_| "concurrency is too large".to_string())?;
@@ -43,55 +50,71 @@ impl QueueConfig {
     }
 }
 
+/// Конфигурация воркера, загружаемая из TOML и переменных окружения.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkerConfig {
+    /// Список адресов NATS через запятую.
     pub nats_url: String,
 
+    /// Основная очередь в профиле одной очереди на процесс.
     #[serde(default = "default_queue")]
     pub queue: String,
 
+    /// Стабильный идентификатор воркера; по умолчанию hostname.
     #[serde(default)]
     pub worker_id: String,
 
+    /// JetStream stream с задачами.
     #[serde(default = "default_stream")]
     pub stream: String,
 
+    /// Consumer основной очереди; пустое значение формируется автоматически.
     #[serde(default)]
     pub consumer: String,
 
+    /// Конкурентность основной очереди.
     #[serde(default = "default_concurrency")]
     pub concurrency: usize,
 
+    /// Независимые настройки нескольких очередей вместо основной.
     #[serde(default)]
     pub queues: Vec<QueueConfig>,
 
+    /// Разрешает создавать отсутствующий consumer; в production отключается.
     #[serde(default = "default_create_consumer")]
     pub create_consumer: bool,
 
+    /// Путь файла запроса для внешнего systemd self-update service.
     #[serde(default)]
     pub update_request_path: String,
 
+    /// Время аренды задачи без `Progress`.
     #[serde(default = "default_ack_wait", deserialize_with = "de_duration")]
     pub ack_wait: EnvDuration,
 
+    /// Интервал отправки heartbeat.
     #[serde(
         default = "default_heartbeat_interval",
         deserialize_with = "de_duration"
     )]
     pub heartbeat_interval: EnvDuration,
 
+    /// Время graceful drain активных задач.
     #[serde(default = "default_shutdown_timeout", deserialize_with = "de_duration")]
     pub shutdown_timeout: EnvDuration,
 
+    /// Формат журналов воркера.
     #[serde(default = "default_log_format")]
     pub log_format: String,
 
+    /// Версия бинарника, передаваемая в heartbeat.
     #[serde(default = "default_version")]
     pub version: String,
 }
 
 impl Default for WorkerConfig {
+    /// Создаёт локальную конфигурацию с очередью `default`.
     fn default() -> Self {
         Self {
             nats_url: "nats://127.0.0.1:4222".into(),
@@ -113,6 +136,7 @@ impl Default for WorkerConfig {
 }
 
 impl WorkerConfig {
+    /// Загружает TOML, применяет ENV-overrides, заполняет defaults и валидирует результат.
     pub fn load(path: impl AsRef<Path>) -> Result<Self, String> {
         let path = path.as_ref();
         let content = std::fs::read_to_string(path)
@@ -131,6 +155,7 @@ impl WorkerConfig {
         Ok(config)
     }
 
+    /// Применяет поддерживаемые переменные окружения к настройкам TOML.
     fn apply_environment(&mut self) -> Result<(), String> {
         if let Some(value) = nonempty_env("NATS_URL") {
             self.nats_url = value;
@@ -169,6 +194,7 @@ impl WorkerConfig {
         Ok(())
     }
 
+    /// Возвращает список очередей, преобразуя legacy-поля в один `QueueConfig`.
     pub fn resolved_queues(&self) -> Vec<QueueConfig> {
         if self.queues.is_empty() {
             vec![QueueConfig {
@@ -181,6 +207,7 @@ impl WorkerConfig {
         }
     }
 
+    /// Суммирует конкурентность очередей с проверкой переполнения.
     pub fn total_concurrency(&self) -> Result<usize, String> {
         self.resolved_queues()
             .iter()
@@ -191,6 +218,7 @@ impl WorkerConfig {
             })
     }
 
+    /// Проверяет адреса, идентификаторы, лимиты и уникальность очередей.
     pub fn validate(&self) -> Result<(), String> {
         if self.nats_url.trim().is_empty() {
             return Err("nats_url must not be empty".into());
@@ -254,6 +282,7 @@ impl WorkerConfig {
         Ok(())
     }
 
+    /// Вычисляет consumer limit для legacy-полей основной очереди.
     pub fn consumer_limit(&self) -> Result<i64, String> {
         QueueConfig {
             queue: self.queue.clone(),

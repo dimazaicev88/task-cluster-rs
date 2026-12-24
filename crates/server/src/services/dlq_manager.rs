@@ -14,11 +14,16 @@ use uuid::Uuid;
 
 pub const MAX_DELIVERIES_SUBJECT: &str = "$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.>";
 
+/// Advisory JetStream об исчерпании `max_deliver`.
 #[derive(Debug, Deserialize)]
 struct MaxDeliveriesAdvisory {
+    /// Имя stream, содержащего исходное сообщение.
     stream: String,
+    /// Имя consumer, исчерпавшего число доставок.
     consumer: String,
+    /// Последовательный номер сообщения в stream.
     stream_seq: u64,
+    /// Число выполненных доставок.
     deliveries: u32,
 }
 

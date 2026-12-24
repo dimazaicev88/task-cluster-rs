@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 /// gRPC-реализация сервиса задач (`taskcluster.v1.TaskService`).
 pub struct TaskGrpc {
+    /// Общее состояние приложения для вызова application services.
     pub state: AppState,
 }
 

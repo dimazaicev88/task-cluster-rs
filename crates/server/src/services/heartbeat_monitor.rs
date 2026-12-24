@@ -12,7 +12,9 @@ use tokio::sync::RwLock;
 /// плюс состояние текущего rollout'а обновлений.
 #[derive(Clone, Default)]
 pub struct WorkerRegistry {
+    /// Последние heartbeat, индексированные `worker_id`.
     workers: Arc<RwLock<HashMap<String, WorkerHeartbeat>>>,
+    /// Параметры текущего rollout обновления.
     rollout: Arc<RwLock<Option<WorkerUpdateRequest>>>,
 }
 

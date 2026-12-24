@@ -6,72 +6,95 @@ use std::env;
 /// Конфигурация сервера (plan.md, раздел 14).
 #[derive(Envconfig, Debug, Clone)]
 pub struct ServerConfig {
+    /// Адрес публичного HTTP API.
     #[envconfig(from = "SERVER_HTTP_ADDR", default = "0.0.0.0:8080")]
     pub http_addr: String,
 
+    /// Адрес gRPC API для SDK.
     #[envconfig(from = "SERVER_GRPC_ADDR", default = "0.0.0.0:50051")]
     pub grpc_addr: String,
 
+    /// Путь к TLS-сертификату gRPC.
     #[envconfig(from = "SERVER_GRPC_TLS_CERT", default = "")]
     pub grpc_tls_cert: String,
 
+    /// Путь к закрытому ключу TLS-сертификата gRPC.
     #[envconfig(from = "SERVER_GRPC_TLS_KEY", default = "")]
     pub grpc_tls_key: String,
 
+    /// Максимальный размер входящего gRPC-сообщения в байтах.
     #[envconfig(from = "SERVER_GRPC_MAX_DECODING_MESSAGE_SIZE", default = "4194304")]
     pub grpc_max_decoding_message_size: usize,
 
+    /// Максимальный размер исходящего gRPC-сообщения в байтах.
     #[envconfig(from = "SERVER_GRPC_MAX_ENCODING_MESSAGE_SIZE", default = "4194304")]
     pub grpc_max_encoding_message_size: usize,
 
+    /// Максимальное число одновременных HTTP/2 streams на соединение.
     #[envconfig(from = "SERVER_GRPC_MAX_CONCURRENT_STREAMS", default = "256")]
     pub grpc_max_concurrent_streams: u32,
 
+    /// Максимальное время жизни одного `Watch`-stream.
     #[envconfig(from = "SERVER_GRPC_STREAM_TIMEOUT", default = "1h")]
     pub grpc_stream_timeout: EnvDuration,
 
+    /// Статический bearer-токен REST и gRPC API.
     #[envconfig(from = "SERVER_API_TOKEN", default = "")]
     pub api_token: String,
 
+    /// WebSocket URL сервера Centrifugo.
     #[envconfig(from = "CENTRIFUGO_URL", default = "")]
     pub centrifugo_url: String,
 
+    /// Токен подключения к Centrifugo.
     #[envconfig(from = "CENTRIFUGO_API_TOKEN", default = "")]
     pub centrifugo_api_token: String,
 
+    /// Список адресов NATS через запятую.
     #[envconfig(from = "NATS_URL", default = "nats://127.0.0.1:4222")]
     pub nats_url: String,
 
+    /// Строка подключения к PostgreSQL.
     #[envconfig(from = "DATABASE_URL", default = "")]
     pub database_url: String,
 
+    /// Число реплик создаваемых JetStream-ресурсов.
     #[envconfig(from = "NATS_REPLICAS", default = "1")]
     pub nats_replicas: usize,
 
+    /// Максимальный размер stream `JOBS`; `-1` снимает ограничение.
     #[envconfig(from = "NATS_JOBS_MAX_BYTES", default = "-1")]
     pub nats_jobs_max_bytes: i64,
 
+    /// Очереди и суммарные ёмкости в формате `queue:capacity` через запятую.
     #[envconfig(from = "NATS_QUEUES", default = "")]
     pub nats_queues: String,
 
+    /// Время ожидания завершения сервера после сигнала остановки.
     #[envconfig(from = "SHUTDOWN_TIMEOUT", default = "30s")]
     pub shutdown_timeout: EnvDuration,
 
+    /// Формат структурированных журналов.
     #[envconfig(from = "LOG_FORMAT", default = "json")]
     pub log_format: String,
 }
 
+/// Очередь и суммарная конкурентность всех её воркеров.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueueCapacity {
+    /// Имя очереди — один NATS subject token.
     pub queue: String,
+    /// Сумма `concurrency` всех реплик очереди.
     pub capacity: usize,
 }
 
 impl QueueCapacity {
+    /// Формирует имя durable consumer для очереди.
     pub fn consumer_name(&self) -> String {
         format!("WORKERS_{}", self.queue.to_uppercase())
     }
 
+    /// Вычисляет `max_ack_pending` и `max_waiting` как `ceil(1.5 * capacity)`.
     pub fn consumer_limit(&self) -> Result<i64, String> {
         let capacity =
             i64::try_from(self.capacity).map_err(|_| "queue capacity is too large".to_string())?;
@@ -145,6 +168,7 @@ impl ServerConfig {
         Ok(())
     }
 
+    /// Проверяет репликацию, размер `JOBS` и список очередей перед provision.
     pub fn validate_for_provision(&self) -> Result<(), String> {
         if self.nats_replicas == 0 {
             return Err("NATS_REPLICAS must be >= 1".into());

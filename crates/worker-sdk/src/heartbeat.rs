@@ -9,9 +9,12 @@ use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+/// Очередь и семафор, используемые для расчёта heartbeat capacity/in_flight.
 #[derive(Clone)]
 pub(crate) struct HeartbeatQueue {
+    /// Настройки очереди и её конкурентности.
     pub config: QueueConfig,
+    /// Семафор, по свободным permits которого вычисляется `in_flight`.
     pub semaphore: Arc<Semaphore>,
 }
 

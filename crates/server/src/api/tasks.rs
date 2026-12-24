@@ -26,8 +26,11 @@ pub struct CreateTaskRequest {
 /// Параметры фильтрации и пагинации списка задач (GET /v1/tasks).
 #[derive(Debug, Default, Deserialize)]
 pub struct ListTasksQuery {
+    /// Фильтр по очереди.
     pub queue: Option<String>,
+    /// Фильтр по строковому статусу задачи.
     pub status: Option<String>,
+    /// Фильтр по доменному типу задачи.
     pub kind: Option<String>,
 
     /// Курсор для постраничной выборки.

@@ -12,6 +12,7 @@ use tonic::{Request, Response, Status};
 
 /// gRPC-реализация сервиса воркеров (`taskcluster.v1.WorkerService`).
 pub struct WorkerGrpc {
+    /// Общее состояние приложения для вызова application services.
     pub state: AppState,
 }
 

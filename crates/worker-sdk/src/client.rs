@@ -14,19 +14,36 @@ use tonic::metadata::MetadataValue;
 use tonic::transport::{Certificate, Channel, ClientTlsConfig, Endpoint};
 use tonic::{Code, Request, Response, Status};
 
+/// Настройки пере используемого gRPC-подключения клиента.
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
+    /// Адрес сервера; `https://` включает TLS.
     pub grpc_addr: String,
+
+    /// Bearer-токен, передаваемый в metadata `authorization`.
     pub api_token: String,
+
+    /// Таймаут подключения и unary RPC.
     pub request_timeout: Duration,
+
+    /// Число повторных попыток безопасных запросов.
     pub max_retries: usize,
+
+    /// Путь к дополнительному CA certificate для TLS.
     pub tls_ca_cert: String,
+
+    /// Необязательное TLS domain name для проверки сертификата.
     pub tls_domain: String,
+
+    /// Максимальный размер входящего сообщения в байтах.
     pub max_decoding_message_size: usize,
+
+    /// Максимальный размер исходящего сообщения в байтах.
     pub max_encoding_message_size: usize,
 }
 
 impl Default for ClientConfig {
+    /// Создаёт настройки локального gRPC-клиента без auth и TLS.
     fn default() -> Self {
         Self {
             grpc_addr: "127.0.0.1:50051".into(),
@@ -41,19 +58,30 @@ impl Default for ClientConfig {
     }
 }
 
+/// Задача, переданная клиентом для постановки в очередь.
 #[derive(Debug, Clone)]
 pub struct TaskSubmission {
+    /// Целевая очередь.
     pub queue: String,
+
+    /// Тип доменного обработчика.
     pub kind: String,
+
+    /// Входные данные задачи.
     pub payload: Value,
+
+    /// Ключ, разрешающий безопасный retry enqueue.
     pub idempotency_key: Option<String>,
 }
 
+/// Параметры ожидания терминального состояния задачи.
 #[derive(Debug, Clone, Copy)]
 pub struct WaitOptions {
+    /// Максимальное время ожидания, не отменяющее саму задачу.
     pub timeout: Duration,
 }
 impl Default for WaitOptions {
+    /// Устанавливает таймаут ожидания 60 секунд.
     fn default() -> Self {
         Self {
             timeout: Duration::from_secs(60),
@@ -61,6 +89,7 @@ impl Default for WaitOptions {
     }
 }
 
+/// Типизированная ошибка gRPC-клиента или ожидания результата.
 #[derive(Debug)]
 pub enum ClientError {
     InvalidArgument(String),
@@ -75,6 +104,7 @@ pub enum ClientError {
 }
 
 impl Display for ClientError {
+    /// Форматирует ошибку для журнала или вызвавшего приложения.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidArgument(message)
@@ -93,6 +123,7 @@ impl Display for ClientError {
 impl std::error::Error for ClientError {}
 
 impl From<Status> for ClientError {
+    /// Маппит gRPC status code в типизированную ошибку SDK.
     fn from(status: Status) -> Self {
         let message = status.message().to_string();
         match status.code() {
@@ -109,15 +140,24 @@ impl From<Status> for ClientError {
     }
 }
 
+/// Общие параметры и лениво создаваемый канал gRPC.
 #[derive(Clone)]
 struct Connection {
+    /// Конфигурация, общая для клиента и inspector.
     config: Arc<ClientConfig>,
+
+    /// Настроенный endpoint с keepalive и TLS.
     endpoint: Endpoint,
+
+    /// Канал, создаваемый один раз при первом async-вызове.
     channel: Arc<tokio::sync::OnceCell<Channel>>,
+
+    /// Подготовленное значение bearer metadata.
     authorization: Option<MetadataValue<tonic::metadata::Ascii>>,
 }
 
 impl Connection {
+    /// Валидирует конфигурацию и готовит endpoint без запуска runtime.
     fn new(config: ClientConfig) -> Result<Self, ClientError> {
         if config.grpc_addr.trim().is_empty() {
             return Err(ClientError::InvalidArgument(
@@ -148,6 +188,7 @@ impl Connection {
             .http2_keep_alive_interval(Duration::from_secs(30))
             .keep_alive_timeout(Duration::from_secs(10))
             .keep_alive_while_idle(true);
+
         if tls_enabled {
             let mut tls = ClientTlsConfig::new().with_enabled_roots();
             if !config.tls_ca_cert.is_empty() {
@@ -166,6 +207,7 @@ impl Connection {
                 .tls_config(tls)
                 .map_err(|error| ClientError::InvalidArgument(error.to_string()))?;
         }
+
         let authorization = if config.api_token.is_empty() {
             None
         } else {
@@ -174,6 +216,7 @@ impl Connection {
                     .map_err(|error| ClientError::InvalidArgument(error.to_string()))?,
             )
         };
+
         Ok(Self {
             config: Arc::new(config),
             endpoint,
@@ -182,6 +225,7 @@ impl Connection {
         })
     }
 
+    /// Возвращает клиент с общим каналом, при необходимости устанавливая соединение.
     async fn client(&self) -> Result<TaskServiceClient<Channel>, ClientError> {
         let endpoint = self.endpoint.clone();
         let channel = self
@@ -194,6 +238,7 @@ impl Connection {
             .max_encoding_message_size(self.config.max_encoding_message_size))
     }
 
+    /// Добавляет auth metadata и, для unary RPC, deadline к запросу.
     fn request<T>(&self, message: T, with_timeout: bool) -> Request<T> {
         let mut request = Request::new(message);
         if let Some(authorization) = &self.authorization {
@@ -207,6 +252,7 @@ impl Connection {
         request
     }
 
+    /// Выполняет unary RPC с retry только при явном разрешении вызывающей операции.
     async fn unary<T, R, F, Fut>(
         &self,
         message: T,
@@ -223,6 +269,7 @@ impl Connection {
         } else {
             1
         };
+
         for attempt in 0..attempts {
             let request = self.request(message.clone(), true);
             let client = match self.client().await {
@@ -245,28 +292,34 @@ impl Connection {
     }
 }
 
+/// Producer-клиент для постановки задач и ожидания их результата.
 #[derive(Clone)]
 pub struct TaskClient {
+    /// Канал и настройки, разделяемые клонами клиента.
     connection: Connection,
 }
 
 impl TaskClient {
+    /// Создаёт клиент без обязательного активного Tokio runtime.
     pub fn new(config: ClientConfig) -> Result<Self, ClientError> {
         Ok(Self {
             connection: Connection::new(config)?,
         })
     }
 
+    /// Возвращает конфигурацию, с которой создан клиент.
     pub fn config(&self) -> &ClientConfig {
         &self.connection.config
     }
 
+    /// Создаёт inspector, использующий тот же gRPC-канал.
     pub fn inspector(&self) -> TaskInspector {
         TaskInspector {
             connection: self.connection.clone(),
         }
     }
 
+    /// Ставит задачу в очередь; retry применяется только с idempotency key.
     pub async fn enqueue(&self, submission: TaskSubmission) -> Result<TaskAccepted, ClientError> {
         let retry = submission.idempotency_key.is_some();
         let request = EnqueueRequest {
@@ -283,6 +336,7 @@ impl TaskClient {
             .await
     }
 
+    /// Ожидает терминальный статус через `Watch` с reconnect и resume.
     pub async fn wait(
         &self,
         task_id: &str,
@@ -298,6 +352,7 @@ impl TaskClient {
             .map_err(|_| ClientError::WaitTimeout)?
     }
 
+    /// Реализует цикл чтения и восстановления `Watch` без внешнего таймаута.
     async fn wait_inner(&self, task_id: &str) -> Result<TaskStatus, ClientError> {
         let mut resume_after_event_id = None;
         let mut retry_attempt = 0usize;
@@ -353,22 +408,27 @@ impl TaskClient {
     }
 }
 
+/// Клиент для чтения, поиска и отмены задач через gRPC.
 #[derive(Clone)]
 pub struct TaskInspector {
+    /// Канал и настройки подключения к серверу.
     connection: Connection,
 }
 
 impl TaskInspector {
+    /// Создаёт inspector с собственной ссылкой на общий канал.
     pub fn new(config: ClientConfig) -> Result<Self, ClientError> {
         Ok(Self {
             connection: Connection::new(config)?,
         })
     }
 
+    /// Возвращает текущее состояние и результат задачи.
     pub async fn get(&self, task_id: &str) -> Result<TaskStatus, ClientError> {
         get_with_connection(&self.connection, task_id).await
     }
 
+    /// Возвращает страницу задач, соответствующих фильтру.
     pub async fn list(&self, filter: ListTasksRequest) -> Result<ListTasksResponse, ClientError> {
         self.connection
             .unary(filter, true, |mut client, request| async move {
@@ -377,6 +437,7 @@ impl TaskInspector {
             .await
     }
 
+    /// Отправляет best-effort сигнал отмены активной задачи.
     pub async fn cancel(&self, task_id: &str) -> Result<CancelTaskResponse, ClientError> {
         let request = CancelTaskRequest {
             task_id: task_id.to_string(),

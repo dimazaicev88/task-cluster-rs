@@ -8,20 +8,39 @@ use tokio::io::AsyncWriteExt;
 
 type AnyError = Box<dyn std::error::Error + Send + Sync>;
 
+/// Настройки одного systemd-инстанса самообновления.
 #[derive(Debug)]
 struct Config {
+    /// JSON-файл, атомарно созданный воркером.
     request_path: PathBuf,
+
+    /// Бинарник текущего инстанса, который будет заменён.
     binary_path: PathBuf,
+
+    /// EnvironmentFile с версией, запускаемой после обновления.
     version_file: PathBuf,
+
+    /// Systemd unit основного процесса воркера.
     unit: String,
+
+    /// Идентификатор для проверки heartbeat через API.
     worker_id: String,
+
+    /// Базовый URL публичного HTTP API.
     server_http_url: String,
+
+    /// Bearer-токен для запроса статуса воркера.
     api_token: String,
+
+    /// Максимальное время ожидания heartbeat целевой версии.
     health_timeout: Duration,
+
+    /// Максимально допустимый размер скачиваемого артефакта.
     max_artifact_bytes: u64,
 }
 
 impl Config {
+    /// Читает и проверяет настройки update service из окружения.
     fn from_env() -> Result<Self, AnyError> {
         let instance = required_env("WORKER_INSTANCE")?;
         let (queue, replica) = instance
@@ -45,9 +64,13 @@ impl Config {
     }
 }
 
+/// Часть ответа worker API, необходимая для подтверждения запуска.
 #[derive(Debug, Deserialize)]
 struct WorkerStatus {
+    /// Версия из последнего heartbeat.
     version: String,
+
+    /// Online/offline состояние по свежести heartbeat.
     status: String,
 }
 

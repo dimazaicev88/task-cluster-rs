@@ -8,28 +8,45 @@ use worker_sdk::{ClientConfig, ClientError, TaskClient, TaskSubmission, WaitOpti
 
 type AnyError = Box<dyn std::error::Error + Send + Sync>;
 
+/// Длительности операций в секундах, собранные одним worker benchmark.
 #[derive(Default)]
 struct Measurements {
+    /// Длительности вызовов enqueue.
     enqueue: Vec<f64>,
+    /// Длительности вызовов get.
     get: Vec<f64>,
 }
 
+/// Параметры gRPC/REST и `Watch` нагрузочного сценария.
 struct Settings {
+    /// Адрес gRPC API с указанием TLS-схемы при необходимости.
     grpc_addr: String,
+    /// Базовый URL REST baseline и метрик.
     http_url: String,
+    /// Общий bearer-токен API.
     token: String,
+    /// Число enqueue+get на каждый транспорт.
     requests: usize,
+    /// Число параллельных клиентских задач.
     concurrency: usize,
+    /// Число одновременных `Watch`-streams в волне.
     watchers: usize,
+    /// Число волн disconnect/reconnect.
     watch_waves: usize,
+    /// Время до принудительного завершения каждого ожидания.
     watch_timeout: Duration,
+    /// Допустимый рост RSS сервера после волн.
     max_rss_growth: u64,
+    /// Очередь задач основного benchmark.
     queue: String,
+    /// Тип задач основного benchmark.
     kind: String,
+    /// Одинаковый payload всех создаваемых задач.
     payload: Value,
 }
 
 impl Settings {
+    /// Читает параметры benchmark из `BENCH_*` и настроек API.
     fn from_env() -> Result<Self, AnyError> {
         Ok(Self {
             grpc_addr: env("SERVER_GRPC_ADDR", "http://127.0.0.1:50051"),

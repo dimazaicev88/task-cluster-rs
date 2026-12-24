@@ -7,9 +7,13 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
+/// Идентификаторы воркера, общие для всех событий экземпляра.
 #[derive(Debug, Clone)]
 pub(crate) struct EventMetadata {
+    /// Стабильный идентификатор воркера.
     pub worker_id: String,
+
+    /// Уникальный идентификатор запущенного экземпляра.
     pub instance_id: Uuid,
 }
 
@@ -33,6 +37,7 @@ pub(crate) async fn publish_event(
         occurred_at: now_rfc3339()?,
         payload,
     };
+
     let subject = format!("tasks.events.{task_id}");
     jetstream
         .send_publish(
@@ -43,6 +48,7 @@ pub(crate) async fn publish_event(
         )
         .await?
         .await?;
+
     Ok(event_id)
 }
 
@@ -57,6 +63,7 @@ pub(crate) async fn publish_dlq(
         Some(task_id) => format!("dlq:{task_id}:{attempt}"),
         None => format!("dlq:invalid:{}", Uuid::now_v7()),
     };
+
     let subject = format!("jobs.dlq.{queue}");
     jetstream
         .send_publish(
@@ -67,6 +74,7 @@ pub(crate) async fn publish_dlq(
         )
         .await?
         .await?;
+
     Ok(())
 }
 

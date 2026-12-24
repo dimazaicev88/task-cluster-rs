@@ -19,9 +19,14 @@ use std::time::Duration;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-struct AbortOnDrop<T>(JoinHandle<T>);
+/// Отменяет фоновую задачу теста при выходе из области видимости.
+struct AbortOnDrop<T>(
+    /// Управляемая фоновая задача.
+    JoinHandle<T>,
+);
 
 impl<T> Drop for AbortOnDrop<T> {
+    /// Отменяет задачу, чтобы тест не оставлял работающий сервер.
     fn drop(&mut self) {
         self.0.abort();
     }

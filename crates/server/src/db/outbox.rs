@@ -8,14 +8,23 @@ use uuid::Uuid;
 /// (паттерн transactional outbox).
 #[derive(Debug, FromRow)]
 pub struct OutboxRecord {
+    /// Идентификатор записи outbox.
     pub id: Uuid,
+    /// Задача, к которой относится публикация.
     pub task_id: Uuid,
+    /// NATS subject назначения.
     pub subject: String,
+    /// Сериализованный envelope задачи.
     pub payload: Vec<u8>,
+    /// NATS headers в JSON-представлении.
     pub headers: Value,
+    /// Число неудачных попыток публикации.
     pub publish_attempts: i32,
+    /// Время создания записи.
     pub created_at: OffsetDateTime,
+    /// Время успешного получения `PubAck`.
     pub published_at: Option<OffsetDateTime>,
+    /// Текст последней ошибки публикации.
     pub last_error: Option<String>,
 }
 

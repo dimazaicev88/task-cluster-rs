@@ -11,9 +11,12 @@ type Subscriptions = Arc<Mutex<HashMap<String, Subscription>>>;
 /// При отсутствии подключения (пустой URL) работает как no-op.
 #[derive(Clone)]
 pub struct CentrifugoPublisher {
+    /// Подключённый клиент; `None` включает no-op режим.
     client: Option<Client>,
+    /// Каналы и переиспользуемые подписки на них.
     subscriptions: Subscriptions,
 }
+
 impl CentrifugoPublisher {
     /// Подключается к Centrifugo. Если URL пустой — возвращает
     /// отключённый (no-op) издатель. Токен опционален.

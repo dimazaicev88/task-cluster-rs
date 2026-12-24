@@ -19,12 +19,16 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+/// Исполнитель задач с реестром доменных обработчиков.
 pub struct Worker {
+    /// Настройки NATS, очередей и graceful shutdown.
     config: WorkerConfig,
+    /// Обработчики, индексированные доменным `kind`.
     handlers: HashMap<String, SharedHandler>,
 }
 
 impl Worker {
+    /// Создаёт воркер с пустым реестром обработчиков.
     pub fn new(config: WorkerConfig) -> Self {
         Self {
             config,
@@ -32,11 +36,13 @@ impl Worker {
         }
     }
 
+    /// Регистрирует обработчик указанного `kind` и возвращает builder.
     pub fn handler(mut self, kind: impl Into<String>, handler: impl TaskHandler) -> Self {
         self.handlers.insert(kind.into(), Arc::new(handler));
         self
     }
 
+    /// Создаёт Tokio runtime с нужным blocking pool и запускает воркер.
     pub fn run_with_runtime(self) -> Result<(), AnyError> {
         self.validate()?;
         let concurrency = self.config.total_concurrency()?;
@@ -48,14 +54,17 @@ impl Worker {
         runtime.block_on(self.run())
     }
 
+    /// Запускает воркер до SIGTERM, SIGINT или внутренней остановки.
     pub async fn run(self) -> Result<(), AnyError> {
         self.run_internal(None).await
     }
 
+    /// Запускает воркер с дополнительным внешним токеном graceful shutdown.
     pub async fn run_until(self, external_shutdown: CancellationToken) -> Result<(), AnyError> {
         self.run_internal(Some(external_shutdown)).await
     }
 
+    /// Проверяет конфигурацию и наличие именованных обработчиков.
     fn validate(&self) -> Result<(), AnyError> {
         self.config.validate().map_err(AnyError::from)?;
         if self.handlers.is_empty() {
@@ -67,6 +76,7 @@ impl Worker {
         Ok(())
     }
 
+    /// Запускает pull loops, heartbeat, отмены и обновления, затем drains задачи.
     async fn run_internal(
         self,
         external_shutdown: Option<CancellationToken>,

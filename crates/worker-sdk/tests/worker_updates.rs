@@ -7,9 +7,14 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 use worker_sdk::{CancellationToken, Task, TaskContext, Worker, WorkerConfig};
 
-struct AbortOnDrop<T>(JoinHandle<T>);
+/// Отменяет сервер после завершения теста обновлений.
+struct AbortOnDrop<T>(
+    /// Handle фонового сервера.
+    JoinHandle<T>,
+);
 
 impl<T> Drop for AbortOnDrop<T> {
+    /// Отменяет фоновый сервер.
     fn drop(&mut self) {
         self.0.abort();
     }

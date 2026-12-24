@@ -18,14 +18,18 @@ use sqlx::Row;
 /// Тело ответа об ошибке в JSON-формате.
 #[derive(Debug, Serialize)]
 pub struct ErrorResponse {
+    /// Безопасное для клиента описание ошибки.
     pub error: String,
 }
 
 /// Статус проверки здоровья сервиса и его зависимостей.
 #[derive(Debug, Serialize)]
 pub struct HealthStatus {
+    /// Общий результат проверки.
     pub status: String,
+    /// Состояние подключения PostgreSQL.
     pub postgres: String,
+    /// Состояние подключения NATS.
     pub nats: String,
 }
 

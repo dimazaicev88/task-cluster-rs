@@ -17,12 +17,18 @@ use worker_sdk::{
     TaskSubmission, WaitOptions, Worker, WorkerConfig,
 };
 
-struct AbortOnDrop<T>(Option<JoinHandle<T>>);
+/// Управляет перезапускаемой фоновой задачей reliability-теста.
+struct AbortOnDrop<T>(
+    /// Текущий handle; `None` означает намеренно остановленный процесс.
+    Option<JoinHandle<T>>,
+);
 
 impl<T> AbortOnDrop<T> {
+    /// Сохраняет первый запущенный handle.
     fn new(handle: JoinHandle<T>) -> Self {
         Self(Some(handle))
     }
+    /// Заменяет предыдущий handle новым после перезапуска сервиса.
     fn restart(&mut self, handle: JoinHandle<T>) {
         self.0.take();
         self.0 = Some(handle);
@@ -30,6 +36,7 @@ impl<T> AbortOnDrop<T> {
 }
 
 impl<T> Drop for AbortOnDrop<T> {
+    /// Отменяет оставшийся фоновый сервис при завершении теста.
     fn drop(&mut self) {
         if let Some(handle) = &self.0 {
             handle.abort();
@@ -37,9 +44,12 @@ impl<T> Drop for AbortOnDrop<T> {
     }
 }
 
+/// Общее состояние сценария повторной доставки после side effect.
 #[derive(Default)]
 struct RecoveryState {
+    /// Показывает, включён ли успешный режим после восстановления.
     fixed: AtomicBool,
+    /// Число выполненных внешних side effects.
     side_effects: AtomicUsize,
 }
 

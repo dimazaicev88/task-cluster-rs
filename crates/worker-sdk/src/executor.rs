@@ -22,11 +22,16 @@ fn retry_delay(attempt: u32) -> Duration {
     )
 }
 
+/// Общие зависимости, необходимые для обработки одного JetStream-сообщения.
 #[derive(Clone)]
 pub(crate) struct ExecutionEnvironment {
+    /// Контекст публикации событий и DLQ.
     pub jetstream: Context,
+    /// Обработчики всех зарегистрированных `kind`.
     pub handlers: Arc<HashMap<String, SharedHandler>>,
+    /// Реестр активных cooperative cancellation.
     pub cancellations: CancellationRegistry,
+    /// Идентификаторы воркера для публикуемых событий.
     pub metadata: EventMetadata,
 }
 
@@ -41,6 +46,7 @@ enum ExecutionOutcome {
 }
 
 impl ExecutionOutcome {
+    /// Преобразует результат или panic блокирующего обработчика во внутренний исход.
     fn from_result(result: Result<Result<Value, TaskError>, JoinError>) -> Self {
         match result {
             Ok(Ok(result)) => Self::Succeeded(result),
@@ -60,6 +66,7 @@ impl ExecutionOutcome {
         }
     }
 
+    /// Возвращает стабильный тип исхода для метрик и журналов.
     fn error_type(&self) -> &'static str {
         match self {
             Self::Succeeded(_) => "success",

@@ -22,14 +22,23 @@ pub enum ProjectOutcome {
 /// Запись из таблицы `task_events` (аудит-лог событий задач).
 #[derive(Debug, FromRow)]
 pub struct EventRecord {
+    /// Уникальный идентификатор события.
     pub event_id: Uuid,
+    /// Задача, к которой относится событие.
     pub task_id: Uuid,
+    /// Строковый тип события.
     pub event_type: String,
+    /// Воркер, создавший событие.
     pub worker_id: Option<String>,
+    /// Экземпляр воркера, создавший событие.
     pub instance_id: Option<Uuid>,
+    /// Номер попытки выполнения.
     pub attempt: Option<i32>,
+    /// Дополнительные данные события.
     pub payload: serde_json::Value,
+    /// Время возникновения события на воркере.
     pub occurred_at: OffsetDateTime,
+    /// Время сохранения события в PostgreSQL.
     pub created_at: OffsetDateTime,
 }
 
