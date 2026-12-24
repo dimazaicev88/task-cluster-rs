@@ -24,20 +24,28 @@ pub enum ProjectOutcome {
 pub struct EventRecord {
     /// Уникальный идентификатор события.
     pub event_id: Uuid,
+
     /// Задача, к которой относится событие.
     pub task_id: Uuid,
+
     /// Строковый тип события.
     pub event_type: String,
+
     /// Воркер, создавший событие.
     pub worker_id: Option<String>,
+
     /// Экземпляр воркера, создавший событие.
     pub instance_id: Option<Uuid>,
+
     /// Номер попытки выполнения.
     pub attempt: Option<i32>,
+
     /// Дополнительные данные события.
     pub payload: serde_json::Value,
+
     /// Время возникновения события на воркере.
     pub occurred_at: OffsetDateTime,
+
     /// Время сохранения события в PostgreSQL.
     pub created_at: OffsetDateTime,
 }
@@ -309,6 +317,7 @@ mod tests {
     use super::*;
 
     #[test]
+    /// Проверяет, что succeeded/failed/archived признаются терминальными.
     fn terminal_status_cannot_be_overwritten() {
         for status in [TaskState::Succeeded, TaskState::Failed, TaskState::Archived] {
             assert!(status.is_terminal());
@@ -317,6 +326,7 @@ mod tests {
     }
 
     #[test]
+    /// Проверяет маппинг строковых типов событий в gRPC enum.
     fn maps_all_event_types() {
         assert_eq!(event_type_to_grpc("task.started"), 1);
         assert_eq!(event_type_to_grpc("task.succeeded"), 4);

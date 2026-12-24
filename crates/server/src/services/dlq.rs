@@ -5,6 +5,7 @@ use async_nats::jetstream::stream::RawMessageErrorKind;
 use contracts::protocol::TaskEnvelope;
 use uuid::Uuid;
 
+/// Находит исходный envelope задачи в `JOBS_DLQ` по очереди и `task_id`.
 pub async fn find_task_message(state: &AppState, queue: &str, task_id: Uuid) -> AppResult<Vec<u8>> {
     let stream = state.jetstream.get_stream("JOBS_DLQ").await?;
     let subject = format!("jobs.dlq.{queue}");
@@ -28,6 +29,7 @@ pub async fn find_task_message(state: &AppState, queue: &str, task_id: Uuid) -> 
     }
 }
 
+/// Проверяет, что DLQ-сообщение содержит валидный envelope указанной задачи.
 fn message_matches(message: &StreamMessage, task_id: Uuid) -> bool {
     serde_json::from_slice::<TaskEnvelope>(&message.payload)
         .ok()

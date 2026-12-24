@@ -27,6 +27,7 @@ struct MaxDeliveriesAdvisory {
     deliveries: u32,
 }
 
+/// Подписывается на JetStream advisories и обрабатывает исчерпание `max_deliver`.
 pub async fn run(state: AppState) -> AppResult<()> {
     let mut advisories = state.nats.subscribe(MAX_DELIVERIES_SUBJECT).await?;
     tracing::info!(
@@ -49,6 +50,7 @@ pub async fn run(state: AppState) -> AppResult<()> {
     Ok(())
 }
 
+/// Сохраняет сообщение в DLQ, публикует `task.failed` и только затем удаляет оригинал.
 async fn handle_max_deliveries(state: &AppState, advisory: MaxDeliveriesAdvisory) -> AppResult<()> {
     let stream = state.jetstream.get_stream(&advisory.stream).await?;
     let raw = match stream.get_raw_message(advisory.stream_seq).await {
@@ -87,6 +89,7 @@ async fn handle_max_deliveries(state: &AppState, advisory: MaxDeliveriesAdvisory
     Ok(())
 }
 
+/// Публикует исходный envelope и причину исчерпания доставок в `JOBS_DLQ`.
 async fn publish_dlq(
     jetstream: &Context,
     queue: &str,
@@ -105,6 +108,7 @@ async fn publish_dlq(
     Ok(())
 }
 
+/// Создаёт терминальное событие `task.failed` после успешного сохранения в DLQ.
 async fn publish_failed_event(
     state: &AppState,
     advisory: &MaxDeliveriesAdvisory,
@@ -145,6 +149,7 @@ async fn publish_failed_event(
     Ok(())
 }
 
+/// Удаляет исходное сообщение из `JOBS` после подтверждённой обработки advisory.
 async fn terminate_original(state: &AppState, advisory: &MaxDeliveriesAdvisory) -> AppResult<()> {
     state
         .jetstream
@@ -160,6 +165,7 @@ mod tests {
     use super::*;
 
     #[test]
+    /// Проверяет разбор advisory со stream, consumer, sequence и числом доставок.
     fn parses_max_deliveries_advisory() {
         let advisory: MaxDeliveriesAdvisory = serde_json::from_value(json!({
             "stream": "JOBS",

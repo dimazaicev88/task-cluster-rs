@@ -18,6 +18,7 @@ pub(crate) struct HeartbeatQueue {
     pub semaphore: Arc<Semaphore>,
 }
 
+/// Отправляет первый heartbeat сразу и последующие с интервалом и jitter.
 pub(crate) async fn run(
     client: Client,
     config: WorkerConfig,
@@ -41,6 +42,7 @@ pub(crate) async fn run(
     }
 }
 
+/// Публикует отдельный heartbeat с capacity и in-flight для каждой очереди.
 async fn publish_all(
     client: &Client,
     config: &WorkerConfig,
@@ -84,6 +86,7 @@ mod tests {
     use super::*;
 
     #[test]
+    /// Проверяет расчёт первого периода heartbeat с учётом jitter.
     fn heartbeat_starts_before_first_interval() {
         let interval = Duration::from_secs(5);
         let jitter = Duration::from_millis(250);

@@ -105,6 +105,7 @@ impl QueueCapacity {
     }
 }
 
+/// Разбирает `NATS_QUEUES` в записи `queue:capacity` и валидирует каждую запись.
 pub fn parse_queue_capacities(value: &str) -> Result<Vec<QueueCapacity>, String> {
     value
         .split(',')
@@ -185,6 +186,7 @@ impl ServerConfig {
 mod tests {
     use super::*;
 
+    /// Создаёт валидную конфигурацию сервера для unit-тестов.
     fn valid_config() -> ServerConfig {
         ServerConfig {
             http_addr: "0.0.0.0:8080".into(),
@@ -209,11 +211,13 @@ mod tests {
     }
 
     #[test]
+    /// Проверяет принятие валидных параметров provision.
     fn accepts_valid_provision_config() {
         assert!(valid_config().validate_for_provision().is_ok());
     }
 
     #[test]
+    /// Проверяет отклонение нулевых replicas и недопустимого размера `JOBS`.
     fn rejects_invalid_provision_config() {
         let mut config = valid_config();
         config.nats_replicas = 0;

@@ -63,6 +63,7 @@ pub async fn cancel(state: &AppState, task_id: &str) -> AppResult<TaskAccepted> 
     })
 }
 
+/// Находит задачу в DLQ и выполняет идемпотентный requeue через application service.
 pub async fn requeue(
     state: &AppState,
     task_id: &str,

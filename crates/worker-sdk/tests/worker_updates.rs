@@ -22,6 +22,7 @@ impl<T> Drop for AbortOnDrop<T> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires TEST_NATS_URL and TEST_DATABASE_URL"]
+/// Проверяет targeted/broadcast updates, фильтры и повтор текущей версии.
 async fn stage7_worker_updates_are_filtered_and_best_effort() {
     let nats_url = std::env::var("TEST_NATS_URL").unwrap();
     let database_url = std::env::var("TEST_DATABASE_URL").unwrap();
@@ -152,6 +153,7 @@ async fn stage7_worker_updates_are_filtered_and_best_effort() {
         .unwrap();
 }
 
+/// Запускает тестового воркера с указанными очередью, ID и версией.
 fn spawn_worker(
     nats_url: &str,
     queue: &str,
@@ -183,6 +185,7 @@ fn spawn_worker(
     (shutdown, handle)
 }
 
+/// Ждёт появления воркера в REST API после первого heartbeat.
 async fn wait_for_worker(http: &reqwest::Client, address: &str, worker_id: &str) {
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
@@ -201,6 +204,7 @@ async fn wait_for_worker(http: &reqwest::Client, address: &str, worker_id: &str)
     .unwrap();
 }
 
+/// Отправляет тестовую команду обновления одному воркеру или группе.
 async fn update_worker(
     http: &reqwest::Client,
     address: &str,

@@ -183,6 +183,7 @@ impl Worker {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Обслуживает одну очередь, ограничивает конкурентность и reconnects JetStream.
 async fn run_queue(
     stream_name: String,
     ack_wait: std::time::Duration,
@@ -300,6 +301,7 @@ async fn run_queue(
     Ok(())
 }
 
+/// Ждёт backoff перед reconnect; возвращает `true` при начале shutdown.
 async fn wait_for_reconnect(shutdown: &CancellationToken, attempt: usize) -> bool {
     let delay = common::backoff::exponential(
         attempt,
@@ -312,6 +314,7 @@ async fn wait_for_reconnect(shutdown: &CancellationToken, attempt: usize) -> boo
     }
 }
 
+/// Записывает в журнал ошибку завершившейся задачи, игнорируя намеренную отмену.
 fn log_task_completion(completed: Option<Result<Result<(), AnyError>, tokio::task::JoinError>>) {
     match completed {
         Some(Ok(Err(error))) => tracing::error!(error = %error, "task processing error"),
@@ -322,6 +325,7 @@ fn log_task_completion(completed: Option<Result<Result<(), AnyError>, tokio::tas
     }
 }
 
+/// Преобразует завершение pull loop в результат работы воркера.
 fn queue_completion_error(
     completed: Option<Result<Result<(), AnyError>, tokio::task::JoinError>>,
 ) -> Result<(), AnyError> {
@@ -333,6 +337,7 @@ fn queue_completion_error(
     }
 }
 
+/// Принимает Core NATS cancel requests и публикует подтверждения для локальных задач.
 async fn run_cancellations(
     mut subscription: Subscriber,
     cancellations: CancellationRegistry,
@@ -368,6 +373,7 @@ async fn run_cancellations(
     }
 }
 
+/// Принимает broadcast/targeted updates и инициирует graceful update или shutdown.
 async fn run_updates(
     broadcast: Subscriber,
     targeted: Subscriber,
@@ -402,6 +408,7 @@ async fn run_updates(
     }
 }
 
+/// Сериализует и атомарно сохраняет запрос обновления через temporary file и rename.
 fn write_update_request(path: &str, update: &WorkerUpdate) -> Result<(), AnyError> {
     use std::io::Write;
 
@@ -423,6 +430,7 @@ fn write_update_request(path: &str, update: &WorkerUpdate) -> Result<(), AnyErro
     Ok(())
 }
 
+/// Проверяет схему, артефакт, версию, язык и очередь команды обновления.
 fn should_apply_update(update: &WorkerUpdate, config: &WorkerConfig) -> bool {
     update.schema_version == SCHEMA_VERSION
         && !update.version.trim().is_empty()
@@ -442,6 +450,7 @@ fn should_apply_update(update: &WorkerUpdate, config: &WorkerConfig) -> bool {
         })
 }
 
+/// Ожидает внешний токен остановки или остаётся pending при его отсутствии.
 async fn wait_for_external_shutdown(shutdown: Option<CancellationToken>) {
     if let Some(shutdown) = shutdown {
         shutdown.cancelled().await;
@@ -450,6 +459,7 @@ async fn wait_for_external_shutdown(shutdown: Option<CancellationToken>) {
     }
 }
 
+/// Ожидает SIGTERM или SIGINT на Unix-платформах.
 #[cfg(unix)]
 async fn wait_for_shutdown_signal() -> Result<(), AnyError> {
     use tokio::signal::unix::{SignalKind, signal};
@@ -462,6 +472,7 @@ async fn wait_for_shutdown_signal() -> Result<(), AnyError> {
     Ok(())
 }
 
+/// Ожидает Ctrl+C на платформах без Unix-сигналов.
 #[cfg(not(unix))]
 async fn wait_for_shutdown_signal() -> Result<(), AnyError> {
     tokio::signal::ctrl_c().await?;
@@ -473,6 +484,7 @@ mod tests {
     use super::*;
 
     #[test]
+    /// Проверяет фильтры queue/language и пропуск текущей версии.
     fn update_filters_and_current_version_are_applied() {
         let config = WorkerConfig {
             version: "1.0.0".into(),
@@ -503,6 +515,7 @@ mod tests {
     }
 
     #[test]
+    /// Проверяет содержимое update request и удаление temporary file.
     fn update_request_is_written_atomically() {
         let directory =
             std::env::temp_dir().join(format!("worker-update-request-{}", uuid::Uuid::now_v7()));

@@ -13,6 +13,7 @@ type Subscriptions = Arc<Mutex<HashMap<String, Subscription>>>;
 pub struct CentrifugoPublisher {
     /// Подключённый клиент; `None` включает no-op режим.
     client: Option<Client>,
+
     /// Каналы и переиспользуемые подписки на них.
     subscriptions: Subscriptions,
 }

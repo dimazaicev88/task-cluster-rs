@@ -129,6 +129,7 @@ mod tests {
     use super::*;
 
     #[test]
+    /// Проверяет WorkQueue, storage, retention, replicas и лимиты `JOBS`.
     fn configures_jobs_stream() {
         let config = jobs_stream_config(3, 1_073_741_824);
         assert_eq!(config.name, "JOBS");
@@ -142,6 +143,7 @@ mod tests {
     }
 
     #[test]
+    /// Проверяет retention и max age для `TASK_EVENTS` и `JOBS_DLQ`.
     fn configures_retention_streams() {
         let events = limits_stream_config("TASK_EVENTS", "tasks.events.>", 3, EVENTS_MAX_AGE);
         assert_eq!(events.retention, RetentionPolicy::Limits);
@@ -154,6 +156,7 @@ mod tests {
     }
 
     #[test]
+    /// Проверяет durable name, filter и неограниченные retries event projector.
     fn configures_shared_event_projector() {
         let config = event_projector_consumer_config();
         assert_eq!(

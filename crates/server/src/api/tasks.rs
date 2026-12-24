@@ -123,6 +123,7 @@ async fn cancel(
         .map_err(error_response)
 }
 
+/// Обрабатывает `POST /v1/tasks/{task_id}/requeue` с обязательным ключом идемпотентности.
 async fn requeue(
     State(state): State<AppState>,
     Path(task_id): Path<String>,

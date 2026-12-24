@@ -14,6 +14,7 @@ use tokio::task::JoinError;
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(20);
 pub(crate) const MAX_DELIVER: u32 = 5;
 
+/// Вычисляет backoff перед `Nak` с учётом номера попытки.
 fn retry_delay(attempt: u32) -> Duration {
     common::backoff::exponential(
         attempt.saturating_sub(1) as usize,
@@ -76,6 +77,7 @@ impl ExecutionOutcome {
     }
 }
 
+/// Валидирует и выполняет сообщение, отправляя `Progress` и финальный Ack/Nak/Term.
 pub(crate) async fn process_message(
     message: JsMessage,
     environment: ExecutionEnvironment,
@@ -226,6 +228,7 @@ pub(crate) async fn process_message(
     Ok(())
 }
 
+/// Публикует retry/failed исход и выполняет соответствующий JetStream-ответ.
 async fn finish_failed(
     message: JsMessage,
     environment: ExecutionEnvironment,
@@ -268,6 +271,7 @@ async fn finish_failed(
     Ok(())
 }
 
+/// Сохраняет невалидную задачу в DLQ и завершает её через `Term`.
 async fn terminate_invalid(
     message: JsMessage,
     error: impl std::fmt::Display,
@@ -279,6 +283,7 @@ async fn terminate_invalid(
     Ok(())
 }
 
+/// Получает номер попытки из delivery metadata JetStream.
 fn message_attempt(message: &JsMessage) -> u32 {
     let offset = message
         .headers
@@ -299,11 +304,13 @@ fn message_attempt(message: &JsMessage) -> u32 {
 mod tests {
     use super::*;
 
+    /// Оборачивает ошибку обработчика в результат, ожидаемый `from_result`.
     fn task_error(error: TaskError) -> Result<Result<Value, TaskError>, JoinError> {
         Ok(Err(error))
     }
 
     #[test]
+    /// Проверяет маппинг cancelled/temporary/permanent ошибок обработчика.
     fn maps_handler_errors_to_retry_or_dlq() {
         assert!(matches!(
             ExecutionOutcome::from_result(task_error(TaskError::Cancelled)),
@@ -326,6 +333,7 @@ mod tests {
     }
 
     #[tokio::test]
+    /// Проверяет преобразование panic в retry с типом `panic`.
     async fn maps_panic_to_temporary_error() {
         let result =
             tokio::task::spawn_blocking(|| -> Result<Value, TaskError> { panic!("test panic") })

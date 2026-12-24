@@ -17,6 +17,7 @@ pub(crate) struct EventMetadata {
     pub instance_id: Uuid,
 }
 
+/// Публикует событие задачи в JetStream с `Nats-Msg-Id` равным `event_id`.
 pub(crate) async fn publish_event(
     jetstream: &Context,
     metadata: &EventMetadata,
@@ -52,6 +53,7 @@ pub(crate) async fn publish_event(
     Ok(event_id)
 }
 
+/// Сохраняет исходную задачу и сведения об ошибке в `JOBS_DLQ`.
 pub(crate) async fn publish_dlq(
     jetstream: &Context,
     queue: &str,
@@ -78,6 +80,7 @@ pub(crate) async fn publish_dlq(
     Ok(())
 }
 
+/// Возвращает текущее UTC-время в RFC 3339.
 pub(crate) fn now_rfc3339() -> Result<String, AnyError> {
     Ok(OffsetDateTime::now_utc().format(&Rfc3339)?)
 }
@@ -87,6 +90,7 @@ mod tests {
     use super::*;
 
     #[test]
+    /// Проверяет, что временные метки событий разбираются как RFC 3339.
     fn timestamps_are_rfc3339() {
         let timestamp = now_rfc3339().unwrap();
         OffsetDateTime::parse(&timestamp, &Rfc3339).unwrap();

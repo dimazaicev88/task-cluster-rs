@@ -331,6 +331,7 @@ impl Metrics {
     }
 }
 
+/// Читает RSS текущего процесса из `/proc/self/status` на Linux.
 #[cfg(target_os = "linux")]
 fn resident_memory_bytes() -> Option<u64> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
@@ -340,6 +341,7 @@ fn resident_memory_bytes() -> Option<u64> {
     })
 }
 
+/// Возвращает отсутствие RSS-метрики на платформах без `/proc`.
 #[cfg(not(target_os = "linux"))]
 fn resident_memory_bytes() -> Option<u64> {
     None
@@ -350,6 +352,7 @@ mod tests {
     use super::*;
 
     #[test]
+    /// Проверяет экспорт gRPC counters, histogram и lifecycle active streams.
     fn exports_grpc_latency_and_stream_metrics() {
         let metrics = Arc::new(Metrics::new());
         metrics.record_grpc_request("Enqueue", Duration::from_millis(20), Code::Ok);

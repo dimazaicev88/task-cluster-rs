@@ -34,6 +34,7 @@ impl<T> Drop for AbortOnDrop<T> {
 
 #[tokio::test]
 #[ignore = "requires TEST_NATS_URL and TEST_DATABASE_URL"]
+/// Проверяет REST/gRPC API, outbox, projection, heartbeat, updates и метрики end-to-end.
 async fn stage4_end_to_end() {
     let nats_url = std::env::var("TEST_NATS_URL").unwrap();
     let database_url = std::env::var("TEST_DATABASE_URL").unwrap();
@@ -378,6 +379,7 @@ async fn stage4_end_to_end() {
     pool.close().await;
 }
 
+/// Получает задачу из тестового pull consumer, подтверждает её и возвращает envelope.
 async fn wait_job(js: &Context) -> TaskEnvelope {
     let stream = js.get_stream("JOBS").await.unwrap();
     let consumer: PullConsumer = stream
@@ -408,6 +410,7 @@ async fn wait_job(js: &Context) -> TaskEnvelope {
     envelope
 }
 
+/// Создаёт и публикует событие задачи, при необходимости повторяя предыдущее.
 async fn publish_event(
     js: &Context,
     task: &TaskEnvelope,
@@ -432,6 +435,7 @@ async fn publish_event(
     event
 }
 
+/// Публикует событие с заданным `Nats-Msg-Id` и ожидает JetStream `PubAck`.
 async fn publish_event_with_id(js: &Context, event: &TaskEvent, message_id: &str) {
     let mut headers = HeaderMap::new();
     headers.insert("Nats-Msg-Id", message_id);
@@ -446,6 +450,7 @@ async fn publish_event_with_id(js: &Context, event: &TaskEvent, message_id: &str
     .unwrap();
 }
 
+/// Ожидает указанный статус задачи через REST с таймаутом.
 async fn wait_rest_status(client: &reqwest::Client, base_url: &str, task_id: &str, expected: &str) {
     for _ in 0..50 {
         let task = client
@@ -464,6 +469,7 @@ async fn wait_rest_status(client: &reqwest::Client, base_url: &str, task_id: &st
     panic!("task {task_id} did not reach {expected}");
 }
 
+/// Возвращает текущее время в RFC 3339 для тестовых событий.
 fn now() -> String {
     time::OffsetDateTime::now_utc()
         .format(&time::format_description::well_known::Rfc3339)

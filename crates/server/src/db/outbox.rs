@@ -10,20 +10,28 @@ use uuid::Uuid;
 pub struct OutboxRecord {
     /// Идентификатор записи outbox.
     pub id: Uuid,
+
     /// Задача, к которой относится публикация.
     pub task_id: Uuid,
+
     /// NATS subject назначения.
     pub subject: String,
+
     /// Сериализованный envelope задачи.
     pub payload: Vec<u8>,
+
     /// NATS headers в JSON-представлении.
     pub headers: Value,
+
     /// Число неудачных попыток публикации.
     pub publish_attempts: i32,
+
     /// Время создания записи.
     pub created_at: OffsetDateTime,
+
     /// Время успешного получения `PubAck`.
     pub published_at: Option<OffsetDateTime>,
+
     /// Текст последней ошибки публикации.
     pub last_error: Option<String>,
 }
@@ -81,6 +89,7 @@ mod tests {
     use super::*;
 
     #[test]
+    /// Проверяет нижнюю и верхнюю границы backoff публикации outbox.
     fn retry_delay_is_bounded() {
         for attempts in 0..100 {
             let delay = retry_delay(attempts);

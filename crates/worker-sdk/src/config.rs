@@ -293,12 +293,14 @@ impl WorkerConfig {
     }
 }
 
+/// Возвращает непустое значение переменной окружения.
 fn nonempty_env(name: &str) -> Option<String> {
     std::env::var(name)
         .ok()
         .filter(|value| !value.trim().is_empty())
 }
 
+/// Формирует worker ID из hostname или случайного UUID-суффикса.
 fn default_worker_id() -> String {
     std::env::var("HOSTNAME")
         .ok()
@@ -306,6 +308,7 @@ fn default_worker_id() -> String {
         .unwrap_or_else(|| format!("worker-{}", &uuid::Uuid::now_v7().simple().to_string()[..8]))
 }
 
+/// Берёт версию из `WORKER_VERSION` или метаданных сборки.
 fn default_version() -> String {
     std::env::var("WORKER_VERSION")
         .ok()
@@ -313,38 +316,47 @@ fn default_version() -> String {
         .unwrap_or_else(|| env!("CARGO_PKG_VERSION").into())
 }
 
+/// Возвращает стандартный stream задач `JOBS`.
 fn default_stream() -> String {
     "JOBS".into()
 }
 
+/// Возвращает очередь `default` для локального запуска.
 fn default_queue() -> String {
     "default".into()
 }
 
+/// Возвращает безопасную конкурентность 1.
 fn default_concurrency() -> usize {
     1
 }
 
+/// Разрешает создание consumer в локальном профиле по умолчанию.
 fn default_create_consumer() -> bool {
     true
 }
 
+/// Возвращает стандартное время аренды задачи 60 секунд.
 fn default_ack_wait() -> EnvDuration {
     EnvDuration(Duration::from_secs(60))
 }
 
+/// Возвращает стандартный интервал heartbeat 5 секунд.
 fn default_heartbeat_interval() -> EnvDuration {
     EnvDuration(Duration::from_secs(5))
 }
 
+/// Возвращает стандартный graceful shutdown timeout 30 секунд.
 fn default_shutdown_timeout() -> EnvDuration {
     EnvDuration(Duration::from_secs(30))
 }
 
+/// Включает JSON-журналы по умолчанию.
 fn default_log_format() -> String {
     "json".into()
 }
 
+/// Десериализует строковую длительность TOML в `EnvDuration`.
 fn de_duration<'de, D>(deserializer: D) -> Result<EnvDuration, D::Error>
 where
     D: Deserializer<'de>,
@@ -353,6 +365,7 @@ where
     value.parse().map_err(serde::de::Error::custom)
 }
 
+/// Проверяет, что строка является одним безопасным NATS subject token.
 fn is_valid_token(value: &str) -> bool {
     !value.is_empty()
         && value
@@ -360,6 +373,7 @@ fn is_valid_token(value: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
 }
 
+/// Проверяет имя stream или consumer на отсутствие служебных символов.
 fn is_valid_resource_name(value: &str) -> bool {
     !value.is_empty()
         && !value
@@ -371,6 +385,7 @@ fn is_valid_resource_name(value: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// Создаёт минимальную валидную конфигурацию для unit-тестов.
     fn valid_config() -> WorkerConfig {
         toml::from_str(
             r#"
@@ -383,6 +398,7 @@ mod tests {
     }
 
     #[test]
+    /// Проверяет заполнение defaults для минимального TOML.
     fn fills_defaults_for_minimal_config() {
         let config = valid_config();
         assert_eq!(config.stream, "JOBS");
@@ -398,6 +414,7 @@ mod tests {
     }
 
     #[test]
+    /// Проверяет независимые consumer names и limits нескольких очередей.
     fn parses_multiple_queues_with_independent_limits() {
         let config: WorkerConfig = toml::from_str(
             r#"
@@ -425,6 +442,7 @@ mod tests {
     }
 
     #[test]
+    /// Проверяет отклонение повторяющихся очередей и consumer names.
     fn rejects_duplicate_queues_and_consumers() {
         let mut config = valid_config();
         config.queues = vec![QueueConfig::new("one", 1), QueueConfig::new("one", 2)];
@@ -446,6 +464,7 @@ mod tests {
     }
 
     #[test]
+    /// Проверяет, что неизвестные поля TOML вызывают ошибку.
     fn rejects_unknown_fields() {
         let result: Result<WorkerConfig, _> = toml::from_str(
             r#"
@@ -458,6 +477,7 @@ mod tests {
     }
 
     #[test]
+    /// Проверяет вычисление worker ID и consumer при загрузке файла.
     fn load_derives_worker_and_consumer_defaults() {
         let dir = std::env::temp_dir().join(format!(
             "worker-sdk-test-{}-{}",
@@ -483,6 +503,7 @@ mod tests {
     }
 
     #[test]
+    /// Проверяет допустимые и запрещённые символы в queue и worker ID.
     fn validates_queue_and_worker_tokens() {
         assert!(is_valid_token("default"));
         assert!(is_valid_token("high-priority_1"));
@@ -496,6 +517,7 @@ mod tests {
     }
 
     #[test]
+    /// Проверяет отклонение нулевой конкурентности и длительностей.
     fn rejects_zero_concurrency_and_durations() {
         let mut config = valid_config();
         config.concurrency = 0;
@@ -507,6 +529,7 @@ mod tests {
     }
 
     #[test]
+    /// Проверяет расчёт limits из legacy-поля `concurrency`.
     fn calculates_legacy_consumer_limit_from_concurrency() {
         let mut config = valid_config();
         config.concurrency = 2000;

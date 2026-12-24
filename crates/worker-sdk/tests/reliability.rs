@@ -55,6 +55,7 @@ struct RecoveryState {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires TEST_NATS_URL, TEST_DATABASE_URL and TEST_NATS_CONTAINER"]
+/// Проверяет повторную доставку и отсутствие потерь при сбоях компонентов.
 async fn stage7_reliability() {
     let nats_url = std::env::var("TEST_NATS_URL").unwrap();
     let database_url = std::env::var("TEST_DATABASE_URL").unwrap();
@@ -397,6 +398,7 @@ async fn stage7_reliability() {
         .unwrap();
 }
 
+/// Создаёт конфигурацию воркера с короткими тестовыми интервалами.
 fn worker_config(nats_url: &str, queue: &str, worker_id: &str) -> WorkerConfig {
     toml::from_str(&format!(
         r#"
@@ -411,6 +413,7 @@ fn worker_config(nats_url: &str, queue: &str, worker_id: &str) -> WorkerConfig {
     .unwrap()
 }
 
+/// Создаёт воркер, имитирующий side effect перед аварийным завершением.
 fn recovery_worker(
     config: WorkerConfig,
     state: Arc<RecoveryState>,
@@ -460,6 +463,7 @@ fn recovery_worker(
         })
 }
 
+/// Публикует тестовое событие с возможностью повтора существующего `event_id`.
 async fn publish_event(
     jetstream: &Context,
     task: &Task,
@@ -497,6 +501,7 @@ async fn publish_event(
         .unwrap();
 }
 
+/// Создаёт задачу reliability-теста с уникальным idempotency key.
 async fn enqueue(client: &TaskClient, queue: &str, kind: &str, payload: Value) -> String {
     client
         .enqueue(TaskSubmission {
@@ -510,12 +515,14 @@ async fn enqueue(client: &TaskClient, queue: &str, kind: &str, payload: Value) -
         .task_id
 }
 
+/// Создаёт параметры ожидания с таймаутом в секундах.
 fn wait_options(seconds: u64) -> WaitOptions {
     WaitOptions {
         timeout: Duration::from_secs(seconds),
     }
 }
 
+/// Ожидает нужное состояние задачи с polling inspector и таймаутом.
 async fn wait_for_state(
     inspector: &worker_sdk::TaskInspector,
     task_id: &str,

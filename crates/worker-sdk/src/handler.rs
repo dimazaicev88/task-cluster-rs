@@ -10,10 +10,13 @@ pub type Task = contracts::protocol::TaskEnvelope;
 pub struct TaskContext {
     /// Токен cooperative cancellation.
     pub cancellation_token: CancellationToken,
+
     /// Идентификатор выполняемой задачи.
     pub task_id: String,
+
     /// Номер текущей попытки.
     pub attempt: u32,
+
     /// Идентификатор сквозной трассировки.
     pub trace_id: String,
 }

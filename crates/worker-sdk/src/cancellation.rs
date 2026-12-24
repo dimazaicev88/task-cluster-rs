@@ -102,6 +102,7 @@ mod tests {
     use super::*;
 
     #[test]
+    /// Проверяет независимую регистрацию и удаление executions одной задачи.
     fn same_task_executions_do_not_replace_each_other() {
         let registry = CancellationRegistry::default();
         let (first_id, first) = registry.register("task", 1);
@@ -125,6 +126,7 @@ mod tests {
     }
 
     #[test]
+    /// Проверяет, что отмена неизвестной задачи не создаёт регистрацию.
     fn unknown_task_is_ignored() {
         let registry = CancellationRegistry::default();
         assert!(registry.cancel("unknown").is_empty());

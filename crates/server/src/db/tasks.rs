@@ -19,6 +19,7 @@ const MAX_PAGE_SIZE: u32 = 100;
 struct Cursor {
     /// Метка создания последней записи текущей страницы в RFC 3339.
     created_at: String,
+
     /// Идентификатор последней записи текущей страницы.
     id: Uuid,
 }
@@ -28,6 +29,7 @@ struct Cursor {
 struct DecodedCursor {
     /// Декодированная метка создания записи.
     created_at: OffsetDateTime,
+
     /// Идентификатор записи, используемый для разрешения одинакового времени.
     id: Uuid,
 }
@@ -222,6 +224,7 @@ fn decode_cursor(value: &str) -> AppResult<DecodedCursor> {
     })
 }
 
+/// Ищет предыдущий requeue по ключу идемпотентности и возвращает текущий статус задачи.
 pub async fn get_requeued_task(
     pool: &PgPool,
     task_id: Uuid,
@@ -247,6 +250,7 @@ pub async fn get_requeued_task(
         .transpose()
 }
 
+/// Атомарно восстанавливает задачу из DLQ, пишет audit-событие и создаёт outbox-запись.
 pub async fn requeue_task(
     pool: &PgPool,
     task_id: Uuid,
@@ -341,6 +345,7 @@ mod tests {
     use serde_json::Value;
 
     #[test]
+    /// Проверяет, что сериализованный курсор кодируется в непустой base64-url.
     fn cursor_is_not_predictable_json() {
         let cursor = Cursor {
             created_at: "2026-12-19T12:00:00Z".into(),
@@ -351,6 +356,7 @@ mod tests {
     }
 
     #[test]
+    /// Проверяет отклонение payload, который не является JSON-объектом.
     fn validates_payload_shape() {
         let submission = TaskSubmission {
             queue: "default".into(),

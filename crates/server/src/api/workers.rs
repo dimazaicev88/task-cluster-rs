@@ -14,12 +14,16 @@ use serde::Deserialize;
 pub struct UpdateWorkerRequest {
     /// Целевая версия воркера.
     pub version: String,
+
     /// URL нового бинарного артефакта.
     pub artifact_url: String,
+
     /// Ожидаемая SHA-256 контрольная сумма.
     pub sha256: String,
+
     /// Необязательный фильтр по очереди.
     pub queue: Option<String>,
+
     /// Необязательный фильтр по языку SDK.
     pub language: Option<String>,
 }

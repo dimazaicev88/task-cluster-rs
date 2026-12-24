@@ -126,6 +126,7 @@ pub async fn run(config: &ServerConfig) -> AppResult<()> {
     result
 }
 
+/// Запускает фоновый сервис с перезапуском и exponential backoff после остановки или ошибки.
 fn spawn_supervised<F, Fut>(
     tasks: &mut JoinSet<AppResult<()>>,
     name: &'static str,

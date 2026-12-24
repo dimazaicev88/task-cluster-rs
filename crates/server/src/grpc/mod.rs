@@ -71,6 +71,7 @@ pub async fn serve(state: AppState, address: SocketAddr) -> Result<(), AppError>
         .map_err(|error| AppError::Internal(error.to_string()))
 }
 
+/// Измеряет длительность RPC и регистрирует его результат в метриках указанного метода.
 pub async fn measure<T, F>(
     state: &AppState,
     method: &'static str,

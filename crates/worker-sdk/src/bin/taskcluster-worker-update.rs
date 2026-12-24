@@ -50,6 +50,7 @@ impl Config {
             let hostname = std::env::var("HOSTNAME").unwrap_or_else(|_| "worker".into());
             format!("{hostname}-{queue}-{replica}")
         });
+
         Ok(Self {
             request_path: required_env("WORKER_UPDATE_REQUEST")?.into(),
             binary_path: required_env("WORKER_BINARY")?.into(),
@@ -75,6 +76,7 @@ struct WorkerStatus {
 }
 
 #[tokio::main]
+/// Выполняет одно обновление и удаляет обработанный request file.
 async fn main() -> Result<(), AnyError> {
     let config = Config::from_env()?;
     let result = update(&config).await;
@@ -85,6 +87,7 @@ async fn main() -> Result<(), AnyError> {
     result
 }
 
+/// Скачивает, устанавливает и проверяет новую версию с откатом при неудаче.
 async fn update(config: &Config) -> Result<(), AnyError> {
     validate_worker_id(&config.worker_id)?;
     let update: WorkerUpdate = serde_json::from_slice(&std::fs::read(&config.request_path)?)?;
@@ -127,6 +130,7 @@ async fn update(config: &Config) -> Result<(), AnyError> {
     }
 }
 
+/// Скачивает артефакт с ограничением размера и проверкой SHA-256.
 async fn download(
     client: &Client,
     update: &WorkerUpdate,
@@ -179,6 +183,7 @@ async fn download(
     Ok(())
 }
 
+/// Сохраняет старый бинарник hard link’ом и атомарно устанавливает новый.
 fn install(binary: &Path, new_binary: &Path, backup: &Path) -> Result<(), AnyError> {
     if !binary.is_file() {
         return Err(format!("worker binary does not exist: {}", binary.display()).into());
@@ -190,6 +195,7 @@ fn install(binary: &Path, new_binary: &Path, backup: &Path) -> Result<(), AnyErr
     Ok(())
 }
 
+/// Ждёт online heartbeat с целевой версией до настроенного deadline.
 async fn wait_for_heartbeat(
     config: &Config,
     client: &Client,
@@ -232,6 +238,7 @@ async fn wait_for_heartbeat(
     }
 }
 
+/// Восстанавливает предыдущие бинарник и версию, затем перезапускает воркер.
 async fn rollback(
     config: &Config,
     backup: &Path,
@@ -256,6 +263,7 @@ async fn rollback(
     Err(format!("{cause}; previous binary restored").into())
 }
 
+/// Читает предыдущую версию из `WORKER_VERSION` для последующего отката.
 fn read_version(path: &Path) -> Result<Option<String>, AnyError> {
     let content = match std::fs::read_to_string(path) {
         Ok(content) => content,
@@ -270,6 +278,7 @@ fn read_version(path: &Path) -> Result<Option<String>, AnyError> {
     Ok(Some(version.to_string()))
 }
 
+/// Атомарно записывает целевую версию в systemd EnvironmentFile.
 fn write_version(path: &Path, version: &str) -> Result<(), AnyError> {
     validate_version(version)?;
     if let Some(parent) = path.parent() {
@@ -282,6 +291,7 @@ fn write_version(path: &Path, version: &str) -> Result<(), AnyError> {
     Ok(())
 }
 
+/// Выполняет безопасную команду `systemctl` и возвращает stderr при ошибке.
 fn systemctl(arguments: &[&str]) -> Result<(), AnyError> {
     let output = std::process::Command::new("systemctl")
         .args(arguments)
@@ -297,6 +307,7 @@ fn systemctl(arguments: &[&str]) -> Result<(), AnyError> {
     .into())
 }
 
+/// Формирует путь temporary или backup-файла рядом с исходным.
 fn sibling(path: &Path, suffix: &str) -> PathBuf {
     let file_name = path
         .file_name()
@@ -305,6 +316,7 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
     path.with_file_name(format!("{file_name}.{suffix}"))
 }
 
+/// Проверяет схему, версию, URL и контрольную сумму команды обновления.
 fn validate_update(update: &WorkerUpdate) -> Result<(), AnyError> {
     if update.schema_version != contracts::protocol::SCHEMA_VERSION {
         return Err("unsupported worker update schema".into());
@@ -320,6 +332,7 @@ fn validate_update(update: &WorkerUpdate) -> Result<(), AnyError> {
     Ok(())
 }
 
+/// Разрешает только версии, безопасные для записи в EnvironmentFile.
 fn validate_version(version: &str) -> Result<(), AnyError> {
     if version.is_empty()
         || !version
@@ -331,6 +344,7 @@ fn validate_version(version: &str) -> Result<(), AnyError> {
     Ok(())
 }
 
+/// Проверяет worker ID как один безопасный NATS subject token.
 fn validate_worker_id(worker_id: &str) -> Result<(), AnyError> {
     if worker_id.is_empty()
         || !worker_id
@@ -342,6 +356,7 @@ fn validate_worker_id(worker_id: &str) -> Result<(), AnyError> {
     Ok(())
 }
 
+/// Возвращает обязательную непустую переменную окружения или ошибку.
 fn required_env(name: &str) -> Result<String, AnyError> {
     std::env::var(name)
         .ok()
@@ -349,6 +364,7 @@ fn required_env(name: &str) -> Result<String, AnyError> {
         .ok_or_else(|| format!("{name} must be set").into())
 }
 
+/// Читает положительное целое из окружения или возвращает default.
 fn env_u64(name: &str, default: u64) -> Result<u64, AnyError> {
     match std::env::var(name) {
         Ok(value) if !value.is_empty() => value
@@ -365,6 +381,7 @@ mod tests {
     use super::*;
 
     #[test]
+    /// Проверяет установку нового бинарника и восстановление из backup.
     fn installs_new_binary_and_keeps_rollback_copy() {
         let directory =
             std::env::temp_dir().join(format!("worker-updater-{}", uuid::Uuid::now_v7()));
@@ -383,6 +400,7 @@ mod tests {
     }
 
     #[test]
+    /// Проверяет чтение предыдущей версии из EnvironmentFile.
     fn reads_previous_version_for_rollback() {
         let path =
             std::env::temp_dir().join(format!("worker-version-{}.env", uuid::Uuid::now_v7()));
@@ -392,6 +410,7 @@ mod tests {
     }
 
     #[test]
+    /// Проверяет отклонение небезопасной версии, URL и SHA-256.
     fn rejects_unsafe_versions_and_invalid_checksums() {
         assert!(validate_version("1.2.3-rc_1").is_ok());
         assert!(validate_version("1.2.3\nMALICIOUS=true").is_err());

@@ -61,6 +61,7 @@ impl Drop for ActiveGuard {
     }
 }
 
+/// Регистрирует активную задачу и обновляет максимум её очереди.
 fn enter(state: &Arc<ExecutionState>, queue_a: bool) -> ActiveGuard {
     let (active, maximum) = if queue_a {
         (&state.active_a, &state.max_a)
@@ -75,6 +76,7 @@ fn enter(state: &Arc<ExecutionState>, queue_a: bool) -> ActiveGuard {
     }
 }
 
+/// Имитирует blocking-задачу с опциональной cooperative cancellation.
 fn sleep_task(ctx: &TaskContext, duration_ms: u64, cooperative: bool) -> Result<(), TaskError> {
     let deadline = std::time::Instant::now() + Duration::from_millis(duration_ms);
     while std::time::Instant::now() < deadline {
@@ -86,6 +88,7 @@ fn sleep_task(ctx: &TaskContext, duration_ms: u64, cooperative: bool) -> Result<
     Ok(())
 }
 
+/// Извлекает длительность тестовой задачи из payload.
 fn duration_ms(task: &worker_sdk::Task) -> u64 {
     task.payload
         .get("duration_ms")
@@ -95,6 +98,7 @@ fn duration_ms(task: &worker_sdk::Task) -> u64 {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires TEST_NATS_URL and TEST_DATABASE_URL"]
+/// Проверяет Rust SDK end-to-end: retry, DLQ, progress, cancel и shutdown.
 async fn stage5_rust_sdk_end_to_end() {
     let nats_url = std::env::var("TEST_NATS_URL").unwrap();
     let database_url = std::env::var("TEST_DATABASE_URL").unwrap();
@@ -450,6 +454,7 @@ async fn stage5_rust_sdk_end_to_end() {
     assert!(page.tasks.iter().any(|task| task.task_id == long_task));
 }
 
+/// Создаёт тестовую задачу с уникальным idempotency key.
 async fn enqueue(client: &TaskClient, queue: &str, kind: &str, payload: Value) -> String {
     client
         .enqueue(TaskSubmission {
@@ -463,6 +468,7 @@ async fn enqueue(client: &TaskClient, queue: &str, kind: &str, payload: Value) -
         .task_id
 }
 
+/// Ожидает нужный статус задачи через inspector с ограничением по времени.
 async fn wait_for_state(
     inspector: &worker_sdk::TaskInspector,
     task_id: &str,

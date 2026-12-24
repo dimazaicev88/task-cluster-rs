@@ -450,6 +450,7 @@ impl TaskInspector {
     }
 }
 
+/// Выполняет `Get` через существующее подключение.
 async fn get_with_connection(
     connection: &Connection,
     task_id: &str,
@@ -464,6 +465,7 @@ async fn get_with_connection(
         .await
 }
 
+/// Определяет, разрешён ли retry для указанного gRPC status code.
 fn is_retryable(code: Code) -> bool {
     matches!(
         code,
@@ -471,16 +473,19 @@ fn is_retryable(code: Code) -> bool {
     )
 }
 
+/// Вычисляет ограниченный exponential backoff для повторной попытки.
 fn retry_delay(attempt: usize) -> Duration {
     let multiplier = 1u64 << attempt.min(5);
     Duration::from_millis((50 * multiplier).min(1_000))
 }
 
+/// Ждёт перед reconnect и увеличивает счётчик последовательных попыток.
 async fn reconnect_delay(attempt: &mut usize) {
     tokio::time::sleep(retry_delay(*attempt)).await;
     *attempt = attempt.saturating_add(1);
 }
 
+/// Проверяет, соответствует ли числовой статус терминальному состоянию.
 fn is_terminal(status: i32) -> bool {
     matches!(
         TaskState::try_from(status).unwrap_or(TaskState::Unspecified),
@@ -488,6 +493,7 @@ fn is_terminal(status: i32) -> bool {
     )
 }
 
+/// Проверяет, означает ли событие терминальное завершение задачи.
 fn is_terminal_event(event_type: i32) -> bool {
     matches!(
         TaskEventType::try_from(event_type).unwrap_or(TaskEventType::Unspecified),
@@ -500,6 +506,7 @@ mod tests {
     use super::*;
 
     #[test]
+    /// Проверяет retry только для временных gRPC-ошибок.
     fn only_safe_status_codes_are_retried() {
         assert!(is_retryable(Code::Unavailable));
         assert!(is_retryable(Code::DeadlineExceeded));
@@ -509,6 +516,7 @@ mod tests {
     }
 
     #[test]
+    /// Проверяет преобразование gRPC statuses в типы `ClientError`.
     fn maps_typed_errors() {
         assert!(matches!(
             ClientError::from(Status::not_found("missing")),
@@ -525,6 +533,7 @@ mod tests {
     }
 
     #[test]
+    /// Проверяет распознавание всех терминальных состояний ожидания.
     fn terminal_states_complete_wait() {
         for status in [TaskState::Succeeded, TaskState::Failed, TaskState::Archived] {
             assert!(is_terminal(status as i32));
@@ -533,6 +542,7 @@ mod tests {
     }
 
     #[test]
+    /// Проверяет отклонение нулевого request timeout.
     fn rejects_invalid_client_configuration() {
         let error = TaskClient::new(ClientConfig {
             request_timeout: Duration::ZERO,
@@ -544,6 +554,7 @@ mod tests {
     }
 
     #[tokio::test]
+    /// Проверяет retry временной ошибки и наличие bearer metadata.
     async fn retries_transient_unary_calls_with_auth_metadata() {
         let connection = Connection::new(ClientConfig {
             api_token: "secret".into(),
@@ -593,6 +604,7 @@ mod tests {
     }
 
     #[tokio::test]
+    /// Проверяет отсутствие retry при неизвестном результате небезопасной операции.
     async fn does_not_retry_when_retry_is_not_safe() {
         let connection = Connection::new(ClientConfig::default()).unwrap();
         connection
