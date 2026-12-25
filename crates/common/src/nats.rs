@@ -20,16 +20,19 @@ pub fn connect_options() -> ConnectOptions {
                 _ => {}
             }
         });
+
     if let (Ok(user), Ok(password)) = (std::env::var("NATS_USER"), std::env::var("NATS_PASSWORD"))
         && !user.is_empty()
     {
         options = options.user_and_password(user, password);
     }
+
     if let Ok(path) = std::env::var("NATS_CA_CERT")
         && !path.is_empty()
     {
         options = options.add_root_certificates(path.into()).require_tls(true);
     }
+
     options
 }
 

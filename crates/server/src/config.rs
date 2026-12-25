@@ -3,7 +3,7 @@ use envconfig::Envconfig;
 use envro::load_dotenv_in_env_vars;
 use std::env;
 
-/// Конфигурация сервера (plan.md, раздел 14).
+/// Конфигурация сервера.
 #[derive(Envconfig, Debug, Clone)]
 pub struct ServerConfig {
     /// Адрес публичного HTTP API.

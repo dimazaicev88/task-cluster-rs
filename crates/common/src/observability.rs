@@ -1,6 +1,6 @@
 use tracing_subscriber::EnvFilter;
 
-/// Инициализирует структурированное логирование (plan.md, раздел 15).
+/// Инициализирует структурированное логирование.
 pub fn init_tracing(log_format: &str) {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
 

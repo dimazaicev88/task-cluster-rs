@@ -1,6 +1,6 @@
 use tokio::signal;
 
-/// Ждёт SIGINT или SIGTERM (plan.md, раздел 13).
+/// Ждёт SIGINT или SIGTERM.
 pub async fn wait() {
     let ctrl_c = async {
         signal::ctrl_c()

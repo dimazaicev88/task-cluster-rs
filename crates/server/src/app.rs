@@ -41,6 +41,7 @@ pub async fn run(config: &ServerConfig) -> AppResult<()> {
         .connect(&config.nats_url)
         .await
         .map_err(|error| AppError::Internal(error.to_string()))?;
+
     let jet_stream = jetstream::new(nats.clone());
 
     let centrifugo =
